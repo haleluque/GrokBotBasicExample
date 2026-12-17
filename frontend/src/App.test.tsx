@@ -46,7 +46,12 @@ describe('App', () => {
           tasks[index] = { ...tasks[index], done }
           return jsonResponse(tasks[index])
         }
-        if (method === 'DELETE') return jsonResponse(null, 204)
+        if (method === 'DELETE') {
+          const id = Number(url.pathname.split('/').pop())
+          const index = tasks.findIndex((task) => task.id === id)
+          if (index >= 0) tasks.splice(index, 1)
+          return jsonResponse(null, 204)
+        }
         throw new Error(`unexpected ${method} ${path}`)
       }),
     )
@@ -90,7 +95,7 @@ describe('App', () => {
 
     await user.click(screen.getByRole('button', { name: 'Borrar Escribir tests' }))
 
-    expect(screen.queryByText('Escribir tests')).not.toBeInTheDocument()
+    await waitFor(() => expect(screen.queryByText('Escribir tests')).not.toBeInTheDocument())
   })
 
   it('shows an error when the API fails', async () => {
@@ -226,5 +231,135 @@ describe('App', () => {
     expect(screen.queryByText('Abierta')).not.toBeInTheDocument()
     expect(screen.getByText('Cerrada')).toBeInTheDocument()
     expect(screen.getByRole('button', { name: 'Completadas', pressed: true })).toBeInTheDocument()
+  })
+
+  it('keeps a task added while an older filter request is still open', async () => {
+    const user = userEvent.setup()
+    let releaseStale: (response: Response) => void = () => {}
+    let openCalls = 0
+    vi.stubGlobal(
+      'fetch',
+      vi.fn((path: string, init?: RequestInit) => {
+        const method = init?.method ?? 'GET'
+        if (method === 'GET' && path === '/api/tasks') {
+          return jsonResponse([{ id: 1, title: 'Escribir tests', done: false, createdAt: '2026-12-17T00:00:00Z' }])
+        }
+        if (method === 'GET' && path === '/api/tasks?status=open') {
+          openCalls += 1
+          if (openCalls === 1) {
+            return new Promise<Response>((resolve) => {
+              releaseStale = resolve
+            })
+          }
+          return jsonResponse([
+            { id: 1, title: 'Escribir tests', done: false, createdAt: '2026-12-17T00:00:00Z' },
+            { id: 2, title: 'Revisar PR', done: false, createdAt: '2026-12-17T00:00:01Z' },
+          ])
+        }
+        if (method === 'POST') {
+          return jsonResponse({ id: 2, title: 'Revisar PR', done: false, createdAt: '2026-12-17T00:00:01Z' }, 201)
+        }
+        throw new Error(`${method} ${path}`)
+      }),
+    )
+
+    render(<App />)
+    await screen.findByText('Escribir tests')
+    await user.click(screen.getByRole('button', { name: 'Pendientes' }))
+    await user.type(screen.getByLabelText('Nueva tarea'), 'Revisar PR')
+    await user.click(screen.getByRole('button', { name: 'Añadir' }))
+
+    expect(await screen.findByText('Revisar PR')).toBeInTheDocument()
+
+    await act(async () => {
+      releaseStale(
+        new Response(JSON.stringify([{ id: 1, title: 'Escribir tests', done: false, createdAt: '2026-12-17T00:00:00Z' }]), {
+          status: 200,
+        }),
+      )
+    })
+
+    expect(screen.getByText('Revisar PR')).toBeInTheDocument()
+    expect(screen.getByText('Escribir tests')).toBeInTheDocument()
+    expect(screen.getByRole('button', { name: 'Pendientes', pressed: true })).toBeInTheDocument()
+  })
+
+  it('reloads the active filter when a toggle finishes after the filter changed', async () => {
+    const user = userEvent.setup()
+    let releasePatch: () => void = () => {}
+    const stored: Task[] = [
+      { id: 1, title: 'Escribir tests', done: false, createdAt: '2026-12-17T00:00:00Z' },
+      { id: 2, title: 'Hecho', done: true, createdAt: '2026-12-17T00:00:02Z' },
+    ]
+    vi.stubGlobal(
+      'fetch',
+      vi.fn((path: string, init?: RequestInit) => {
+        const method = init?.method ?? 'GET'
+        if (method === 'GET' && path === '/api/tasks') return jsonResponse(stored)
+        if (method === 'GET' && path === '/api/tasks?status=done') return jsonResponse(stored.filter((task) => task.done))
+        if (method === 'GET' && path === '/api/tasks?status=open') return jsonResponse(stored.filter((task) => !task.done))
+        if (method === 'PATCH') {
+          return new Promise<Response>((resolve) => {
+            releasePatch = () => {
+              stored[0] = { ...stored[0], done: true }
+              resolve(new Response(JSON.stringify(stored[0]), { status: 200 }))
+            }
+          })
+        }
+        throw new Error(`${method} ${path}`)
+      }),
+    )
+
+    render(<App />)
+    await screen.findByText('Escribir tests')
+    await user.click(screen.getByRole('checkbox', { name: 'Escribir tests' }))
+    await user.click(screen.getByRole('button', { name: 'Completadas' }))
+
+    expect(await screen.findByText('Hecho')).toBeInTheDocument()
+    expect(screen.queryByText('Escribir tests')).not.toBeInTheDocument()
+
+    await act(async () => {
+      releasePatch()
+    })
+
+    expect(await screen.findByText('Escribir tests')).toBeInTheDocument()
+    expect(screen.getByText('Hecho')).toBeInTheDocument()
+    expect(screen.getByRole('checkbox', { name: 'Escribir tests' })).toBeChecked()
+    expect(screen.getByRole('button', { name: 'Completadas', pressed: true })).toBeInTheDocument()
+  })
+
+  it('keeps a mutation error when an older list load succeeds', async () => {
+    const user = userEvent.setup()
+    let releaseList: (response: Response) => void = () => {}
+    vi.stubGlobal(
+      'fetch',
+      vi.fn((path: string, init?: RequestInit) => {
+        const method = init?.method ?? 'GET'
+        if (method === 'GET' && path === '/api/tasks') {
+          return new Promise<Response>((resolve) => {
+            releaseList = resolve
+          })
+        }
+        if (method === 'POST') return jsonResponse({}, 500)
+        throw new Error(`${method} ${path}`)
+      }),
+    )
+
+    render(<App />)
+    await user.type(screen.getByLabelText('Nueva tarea'), 'Revisar PR')
+    await user.click(screen.getByRole('button', { name: 'Añadir' }))
+
+    expect(await screen.findByRole('alert')).toHaveTextContent('500')
+
+    await act(async () => {
+      releaseList(
+        new Response(JSON.stringify([{ id: 1, title: 'Escribir tests', done: false, createdAt: '2026-12-17T00:00:00Z' }]), {
+          status: 200,
+        }),
+      )
+    })
+
+    expect(screen.getByRole('alert')).toHaveTextContent('500')
+    expect(screen.getByText('Escribir tests')).toBeInTheDocument()
   })
 })

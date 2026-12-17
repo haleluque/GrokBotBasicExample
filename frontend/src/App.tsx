@@ -1,4 +1,4 @@
-import { useEffect, useState, type FormEvent } from 'react'
+import { useEffect, useRef, useState, type FormEvent } from 'react'
 import { createTask, deleteTask, listTasks, setTaskDone, type Task } from './api'
 
 type TaskFilter = 'all' | 'open' | 'done'
@@ -14,33 +14,35 @@ function statusFor(filter: TaskFilter): 'open' | 'done' | undefined {
   return filter
 }
 
-function shows(filter: TaskFilter, task: Task): boolean {
-  const status = statusFor(filter)
-  if (status === 'open') return !task.done
-  if (status === 'done') return task.done
-  return true
-}
-
 export default function App() {
   const [tasks, setTasks] = useState<Task[]>([])
   const [title, setTitle] = useState('')
   const [error, setError] = useState<string | null>(null)
   const [filter, setFilter] = useState<TaskFilter>('all')
+  const filterRef = useRef(filter)
+  const listGen = useRef(0)
+  const errorGen = useRef(0)
 
-  useEffect(() => {
-    let active = true
-    listTasks(statusFor(filter)).then(
+  function load(active: TaskFilter) {
+    const gen = ++listGen.current
+    const errorsBefore = errorGen.current
+    return listTasks(statusFor(active)).then(
       (next) => {
-        if (!active) return
-        setError(null)
+        if (gen !== listGen.current) return
         setTasks(next)
+        if (errorsBefore === errorGen.current) setError(null)
       },
       (e: Error) => {
-        if (active) setError(e.message)
+        if (gen === listGen.current) setError(e.message)
       },
     )
+  }
+
+  useEffect(() => {
+    filterRef.current = filter
+    void load(filter)
     return () => {
-      active = false
+      listGen.current += 1
     }
   }, [filter])
 
@@ -49,6 +51,7 @@ export default function App() {
       setError(null)
       await action()
     } catch (e) {
+      errorGen.current += 1
       setError((e as Error).message)
     }
   }
@@ -56,26 +59,22 @@ export default function App() {
   const add = (event: FormEvent) => {
     event.preventDefault()
     return run(async () => {
-      const created = await createTask(title)
-      setTasks((current) => (shows(filter, created) ? [...current, created] : current))
+      await createTask(title)
       setTitle('')
+      await load(filterRef.current)
     })
   }
 
   const toggle = (task: Task) =>
     run(async () => {
-      const updated = await setTaskDone(task.id, !task.done)
-      setTasks((current) =>
-        shows(filter, updated)
-          ? current.map((t) => (t.id === updated.id ? updated : t))
-          : current.filter((t) => t.id !== updated.id),
-      )
+      await setTaskDone(task.id, !task.done)
+      await load(filterRef.current)
     })
 
   const remove = (task: Task) =>
     run(async () => {
       await deleteTask(task.id)
-      setTasks((current) => current.filter((t) => t.id !== task.id))
+      await load(filterRef.current)
     })
 
   return (
