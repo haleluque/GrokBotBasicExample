@@ -10,3 +10,5 @@ backend/target/
 .idea/
 .vscode/
 *.log
+
+.verify/

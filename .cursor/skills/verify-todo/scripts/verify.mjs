@@ -1,0 +1,407 @@
+#!/usr/bin/env node
+// Verification harness for the todo app. Usage:
+//   node .cursor/skills/verify-todo/scripts/verify.mjs launch
+//   node .cursor/skills/verify-todo/scripts/verify.mjs doctor
+//   node .cursor/skills/verify-todo/scripts/verify.mjs drive <list|add|toggle|delete>
+//   node .cursor/skills/verify-todo/scripts/verify.mjs cleanup
+// Run it from the repository root. State lives in .verify/ (gitignored).
+
+import assert from 'node:assert/strict'
+import { execFileSync, spawn } from 'node:child_process'
+import { randomBytes } from 'node:crypto'
+import { closeSync, existsSync, mkdirSync, openSync, readFileSync, rmSync, writeFileSync } from 'node:fs'
+import { createRequire } from 'node:module'
+import net from 'node:net'
+import path from 'node:path'
+
+const ROOT = process.cwd()
+const VERIFY_DIR = path.join(ROOT, '.verify')
+const STATE_FILE = path.join(VERIFY_DIR, 'state.json')
+const LOG_DIR = path.join(VERIFY_DIR, 'logs')
+const ARTIFACT_DIR = path.join(VERIFY_DIR, 'artifacts')
+const IS_WINDOWS = process.platform === 'win32'
+
+const sleep = (ms) => new Promise((resolve) => setTimeout(resolve, ms))
+
+function fail(message) {
+  console.error(`FAIL: ${message}`)
+  process.exit(1)
+}
+
+function readState() {
+  return existsSync(STATE_FILE) ? JSON.parse(readFileSync(STATE_FILE, 'utf8')) : null
+}
+
+function isAlive(pid) {
+  try {
+    process.kill(pid, 0)
+    return true
+  } catch {
+    return false
+  }
+}
+
+function killTree(pid) {
+  if (!isAlive(pid)) return
+  if (IS_WINDOWS) {
+    try {
+      execFileSync('taskkill', ['/PID', String(pid), '/T', '/F'], { stdio: 'ignore' })
+    } catch {
+      // Already gone.
+    }
+  } else {
+    try {
+      process.kill(-pid, 'SIGTERM')
+    } catch {
+      // Already gone.
+    }
+  }
+}
+
+function freePort() {
+  return new Promise((resolve, reject) => {
+    const server = net.createServer()
+    server.once('error', reject)
+    server.listen(0, '127.0.0.1', () => {
+      const { port } = server.address()
+      server.close(() => resolve(port))
+    })
+  })
+}
+
+async function waitFor(description, probe, timeoutMs) {
+  const deadline = Date.now() + timeoutMs
+  let lastError
+  while (Date.now() < deadline) {
+    try {
+      if (await probe()) return
+    } catch (error) {
+      lastError = error
+    }
+    await sleep(1000)
+  }
+  throw new Error(`Timed out waiting for ${description}${lastError ? `: ${lastError.message}` : ''}`)
+}
+
+async function getJson(url) {
+  const response = await fetch(url)
+  if (!response.ok) throw new Error(`GET ${url} -> ${response.status}`)
+  return response.json()
+}
+
+function startProcess(name, command, args, env) {
+  mkdirSync(LOG_DIR, { recursive: true })
+  const logPath = path.join(LOG_DIR, `${name}.log`)
+  const fd = openSync(logPath, 'w')
+  const child = spawn(command, args, {
+    cwd: ROOT,
+    env: { ...process.env, ...env },
+    stdio: ['ignore', fd, fd],
+    detached: true,
+    windowsHide: true,
+  })
+  child.unref()
+  closeSync(fd)
+  return { pid: child.pid, logPath }
+}
+
+async function launch() {
+  const existing = readState()
+  if (existing) {
+    const live = [existing.backend.pid, existing.frontend.pid].some(isAlive)
+    if (live) fail('A verification instance from this checkout is still running. Run cleanup first; never double-drive it.')
+    rmSync(STATE_FILE)
+  }
+
+  if (!existsSync(path.join(ROOT, 'frontend', 'node_modules'))) {
+    console.log('Installing frontend dependencies (npm ci)...')
+    const [npm, npmArgs] = IS_WINDOWS ? ['cmd.exe', ['/d', '/c', 'npm', '--prefix', 'frontend', 'ci']] : ['npm', ['--prefix', 'frontend', 'ci']]
+    execFileSync(npm, npmArgs, { stdio: 'inherit' })
+  }
+
+  const backendPort = await freePort()
+  const frontendPort = await freePort()
+  const runId = `${new Date().toISOString().replace(/[:.]/g, '-')}-${randomBytes(2).toString('hex')}`
+
+  // mvn is mvn.cmd on Windows, which Node cannot spawn directly; cmd.exe runs it without a shell option.
+  const mvnArgs = ['-B', '-f', 'backend/pom.xml', 'spring-boot:run', `-Dspring-boot.run.arguments=--server.port=${backendPort}`]
+  const backend = IS_WINDOWS
+    ? startProcess('backend', 'cmd.exe', ['/d', '/c', 'mvn', ...mvnArgs], {})
+    : startProcess('backend', 'mvn', mvnArgs, {})
+  const frontend = startProcess(
+    'frontend',
+    process.execPath,
+    ['frontend/node_modules/vite/bin/vite.js', 'frontend', '--host', '127.0.0.1', '--port', String(frontendPort), '--strictPort'],
+    { API_PORT: String(backendPort) },
+  )
+
+  const state = {
+    runId,
+    startedAt: new Date().toISOString(),
+    backendPort,
+    frontendPort,
+    backend,
+    frontend,
+  }
+  mkdirSync(VERIFY_DIR, { recursive: true })
+  writeFileSync(STATE_FILE, JSON.stringify(state, null, 2))
+
+  try {
+    await waitFor(
+      'backend to answer GET /api/tasks with an empty list',
+      async () => (await getJson(`http://127.0.0.1:${backendPort}/api/tasks`)).length === 0,
+      180_000,
+    )
+    await waitFor(
+      'frontend to proxy GET /api/tasks to our backend',
+      async () => Array.isArray(await getJson(`http://127.0.0.1:${frontendPort}/api/tasks`)),
+      60_000,
+    )
+  } catch (error) {
+    killTree(backend.pid)
+    killTree(frontend.pid)
+    rmSync(STATE_FILE, { force: true })
+    fail(`${error.message}. Logs: ${LOG_DIR}`)
+  }
+
+  console.log(`READY run=${runId}`)
+  console.log(`  frontend http://127.0.0.1:${frontendPort}`)
+  console.log(`  backend  http://127.0.0.1:${backendPort}`)
+  console.log(`  logs     ${LOG_DIR}`)
+}
+
+async function doctor() {
+  const state = readState()
+  if (!state) fail('No instance. Run launch.')
+  const problems = []
+
+  for (const name of ['backend', 'frontend']) {
+    if (!isAlive(state[name].pid)) problems.push(`${name} process ${state[name].pid} is not running`)
+  }
+
+  try {
+    const page = await (await fetch(`http://127.0.0.1:${state.frontendPort}/`)).text()
+    if (!page.includes('<title>Tareas</title>')) problems.push('frontend root does not serve the Tareas app')
+  } catch (error) {
+    problems.push(`frontend unreachable: ${error.message}`)
+  }
+
+  try {
+    const viaFrontend = await getJson(`http://127.0.0.1:${state.frontendPort}/api/tasks`)
+    const direct = await getJson(`http://127.0.0.1:${state.backendPort}/api/tasks`)
+    if (!Array.isArray(viaFrontend) || JSON.stringify(viaFrontend) !== JSON.stringify(direct)) {
+      problems.push('frontend proxy and backend disagree: the proxy targets a different backend')
+    }
+  } catch (error) {
+    problems.push(`API unreachable: ${error.message}`)
+  }
+
+  let revision = 'unknown'
+  try {
+    revision = execFileSync('git', ['rev-parse', '--short', 'HEAD'], { cwd: ROOT }).toString().trim()
+  } catch {
+    // Not a git checkout.
+  }
+
+  console.log(`run=${state.runId} revision=${revision}`)
+  console.log(`frontend http://127.0.0.1:${state.frontendPort} (pid ${state.frontend.pid})`)
+  console.log(`backend  http://127.0.0.1:${state.backendPort} (pid ${state.backend.pid})`)
+  if (problems.length > 0) {
+    for (const problem of problems) console.error(`PROBLEM: ${problem}`)
+    process.exit(1)
+  }
+  console.log('OK: instance is worth driving')
+}
+
+function loadPlaywright() {
+  const require = createRequire(path.join(ROOT, 'frontend', 'package.json'))
+  return require('playwright')
+}
+
+async function launchBrowser(playwright) {
+  const attempts = [{}, { channel: 'chrome' }, { channel: 'msedge' }]
+  for (const options of attempts) {
+    try {
+      return await playwright.chromium.launch(options)
+    } catch {
+      // Try the next browser.
+    }
+  }
+  fail('No browser found. Run: npx --prefix frontend playwright install chromium')
+}
+
+const until = async (description, probe, timeoutMs = 10_000) => {
+  const deadline = Date.now() + timeoutMs
+  while (Date.now() < deadline) {
+    if (await probe()) return
+    await sleep(100)
+  }
+  assert.fail(`Timed out: ${description}`)
+}
+
+function createFeatures({ page, api, apiUrl, proof }) {
+  const seed = async (title) => {
+    const response = await fetch(apiUrl, {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ title }),
+    })
+    assert.equal(response.status, 201, `seeding "${title}" failed`)
+    return response.json()
+  }
+  const item = (title) => page.getByRole('listitem').filter({ hasText: title })
+
+  return {
+    async list() {
+      await page.goto('/')
+      await page.getByRole('heading', { name: 'Tareas' }).waitFor()
+      assert.equal(await page.getByRole('listitem').count(), 0, 'list-empty: expected no items')
+      assert.equal(await page.getByRole('alert').count(), 0, 'list-empty: expected no error')
+      await proof('list-empty', 'list-empty')
+
+      await seed('Quarterly plan')
+      await seed('Grocery list')
+      await page.reload()
+      await item('Quarterly plan').waitFor()
+      await item('Grocery list').waitFor()
+      assert.equal(await page.getByRole('listitem').count(), 2, 'list-populated: expected two items')
+      assert.equal(await page.getByRole('checkbox', { checked: true }).count(), 0, 'list-populated: nothing is done yet')
+      await proof('list-populated', 'list-populated')
+      assert.deepEqual((await api()).map((t) => t.title), ['Quarterly plan', 'Grocery list'])
+    },
+
+    async add() {
+      await page.goto('/')
+      await page.getByRole('heading', { name: 'Tareas' }).waitFor()
+      await page.getByRole('textbox', { name: 'Nueva tarea' }).fill('Release checklist')
+      await page.getByRole('button', { name: 'Añadir' }).click()
+      await item('Release checklist').waitFor()
+      assert.equal(await page.getByRole('textbox', { name: 'Nueva tarea' }).inputValue(), '', 'add-clear: input must be emptied')
+      await proof('add-save', 'add-save')
+
+      const stored = await api()
+      assert.equal(stored.length, 1)
+      assert.equal(stored[0].title, 'Release checklist')
+      assert.equal(stored[0].done, false)
+
+      await page.reload()
+      await item('Release checklist').waitFor()
+      await proof('add-persist', 'add-persist')
+    },
+
+    async toggle() {
+      await seed('Toggle me')
+      await page.goto('/')
+      const checkbox = page.getByRole('checkbox', { name: 'Toggle me' })
+      await checkbox.waitFor()
+      assert.equal(await checkbox.isChecked(), false)
+
+      await checkbox.click()
+      await until('checkbox checked', () => checkbox.isChecked())
+      await proof('toggle-done', 'toggle-done')
+      assert.equal((await api())[0].done, true, 'toggle-done: API must report done=true')
+
+      await page.reload()
+      assert.equal(await page.getByRole('checkbox', { name: 'Toggle me' }).isChecked(), true, 'toggle-persist: still done after reload')
+
+      await page.getByRole('checkbox', { name: 'Toggle me' }).click()
+      await until('checkbox unchecked', async () => !(await page.getByRole('checkbox', { name: 'Toggle me' }).isChecked()))
+      await proof('toggle-undo', 'toggle-undo')
+      assert.equal((await api())[0].done, false, 'toggle-undo: API must report done=false')
+    },
+
+    async delete() {
+      await seed('Delete me')
+      await seed('Keep me')
+      await page.goto('/')
+      await item('Delete me').waitFor()
+      await proof('delete-before', 'delete-before')
+
+      await page.getByRole('button', { name: 'Borrar Delete me' }).click()
+      await item('Delete me').waitFor({ state: 'detached' })
+      await proof('delete-after', 'delete-after')
+      assert.deepEqual((await api()).map((t) => t.title), ['Keep me'], 'delete-remove: API must keep only the other task')
+
+      await page.reload()
+      await item('Keep me').waitFor()
+      assert.equal(await item('Delete me').count(), 0, 'delete-persist: stays deleted after reload')
+    },
+  }
+}
+
+async function drive(featureId) {
+  const state = readState()
+  if (!state) fail('No instance. Run launch.')
+  const apiUrl = `http://127.0.0.1:${state.backendPort}/api/tasks`
+  const api = () => getJson(apiUrl)
+
+  const baseline = await api()
+  if (baseline.length !== 0) fail(`Baseline is dirty (${baseline.length} tasks). Run cleanup and launch a fresh instance.`)
+
+  const playwright = loadPlaywright()
+  const browser = await launchBrowser(playwright)
+  const context = await browser.newContext({ baseURL: `http://127.0.0.1:${state.frontendPort}`, viewport: { width: 900, height: 700 } })
+  const page = await context.newPage()
+  const consoleErrors = []
+  page.on('console', (message) => message.type() === 'error' && consoleErrors.push(message.text()))
+  page.on('pageerror', (error) => consoleErrors.push(error.message))
+  page.on('response', (response) => {
+    if (response.status() >= 400) consoleErrors.push(`HTTP ${response.status()} ${response.request().method()} ${response.url()}`)
+  })
+
+  const outDir = path.join(ARTIFACT_DIR, state.runId, featureId)
+  mkdirSync(outDir, { recursive: true })
+  rmSync(path.join(outDir, 'FAILURE.png'), { force: true })
+
+  const proof = async (step, name) => {
+    writeFileSync(path.join(outDir, `${name}.aria.txt`), await page.locator('body').ariaSnapshot())
+    await page.screenshot({ path: path.join(outDir, `${name}.png`) })
+    writeFileSync(path.join(outDir, `${name}.api.json`), JSON.stringify(await api(), null, 2))
+    console.log(`  proof ${featureId}/${step}`)
+  }
+
+  const features = createFeatures({ page, api, apiUrl, proof })
+  if (!features[featureId]) fail(`Unknown feature "${featureId}". Use one of: ${Object.keys(features).join(', ')}`)
+
+  let failure
+  try {
+    await features[featureId]()
+    assert.deepEqual(consoleErrors, [], 'browser console reported errors')
+  } catch (error) {
+    failure = error
+    await page.screenshot({ path: path.join(outDir, 'FAILURE.png') }).catch(() => {})
+  } finally {
+    // Fixture cleanup: leave the baseline empty for the next feature. Proof artifacts stay.
+    for (const task of await api().catch(() => [])) {
+      await fetch(`${apiUrl}/${task.id}`, { method: 'DELETE' })
+    }
+    await browser.close()
+  }
+
+  if (failure) {
+    console.error(`FAIL ${featureId}: ${failure.message}`)
+    console.error(`  evidence ${outDir}`)
+    process.exit(1)
+  }
+  console.log(`PASS ${featureId}`)
+  console.log(`  evidence ${outDir}`)
+}
+
+function cleanup() {
+  const state = readState()
+  if (!state) {
+    console.log('Nothing to clean up.')
+    return
+  }
+  killTree(state.backend.pid)
+  killTree(state.frontend.pid)
+  rmSync(STATE_FILE, { force: true })
+  console.log(`Stopped run ${state.runId}. Evidence kept in ${path.join(ARTIFACT_DIR, state.runId)} and logs in ${LOG_DIR}`)
+}
+
+const [command, argument] = process.argv.slice(2)
+if (!existsSync(path.join(ROOT, 'backend', 'pom.xml'))) fail('Run this from the repository root.')
+
+const commands = { launch, doctor, drive: () => drive(argument), cleanup }
+if (!commands[command]) fail('Usage: verify.mjs <launch|doctor|drive <list|add|toggle|delete>|cleanup>')
+await commands[command]()
