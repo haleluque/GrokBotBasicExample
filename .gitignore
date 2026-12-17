@@ -1,0 +1,12 @@
+.env
+.env.*
+!.env.example
+decisions.tsv
+.audit/
+
+node_modules/
+dist/
+backend/target/
+.idea/
+.vscode/
+*.log

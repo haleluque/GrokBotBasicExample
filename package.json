@@ -1,0 +1,12 @@
+{
+  "name": "grok-bot-basic-example",
+  "private": true,
+  "scripts": {
+    "test": "npm run test:backend && npm run test:frontend",
+    "test:backend": "mvn -B -q -f backend/pom.xml test",
+    "test:frontend": "npm --prefix frontend test",
+    "build": "mvn -B -q -f backend/pom.xml package -DskipTests && npm --prefix frontend run build",
+    "dev:backend": "mvn -f backend/pom.xml spring-boot:run",
+    "dev:frontend": "npm --prefix frontend run dev"
+  }
+}

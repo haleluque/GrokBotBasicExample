@@ -1,0 +1,7 @@
+{
+  "setup-worktree-windows": "setup-worktree-windows.ps1",
+  "setup-worktree-unix": [
+    "if [ -f \"$ROOT_WORKTREE_PATH/.env\" ]; then cp \"$ROOT_WORKTREE_PATH/.env\" .env; fi",
+    "npm --prefix frontend ci"
+  ]
+}
