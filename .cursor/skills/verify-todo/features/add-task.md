@@ -19,14 +19,14 @@ Preconditions:
 
 - A fresh instance is healthy and the task list is empty.
 
-- **Reject empty and blank.** Run `node .cursor/skills/verify-todo/scripts/verify.mjs drive add`. The helper first submits an empty textbox, then `   `. Each time an alert containing `400` appears, no list item exists, and `add-reject-*.api.json` is `[]`. The expected `HTTP 400 POST` lines are removed from the failure list; any other error still fails the run. Artifacts: `add-reject-empty.*`, `add-reject-blank.*`.
+- **Reject empty and blank.** Run `node .cursor/skills/verify-todo/scripts/verify.mjs drive add`. The helper first submits an empty textbox, then `   `. Each time an alert with the exact text `Escribe un título antes de añadir la tarea.` appears, no list item exists, and `add-reject-*.api.json` is `[]`. The expected `HTTP 400 POST` lines are removed from the failure list; any other error still fails the run. Artifacts: `add-reject-empty.*`, `add-reject-blank.*`.
 - **Type and save.** The same run fills `Nueva tarea` with `  Release checklist  ` (two spaces on each side) and chooses `Añadir`. The alert is gone, a list item `Release checklist` appears and the textbox is empty. Artifacts: `add-save.*`.
 - **Confirm stored state.** The saved `add-save.api.json` holds exactly one task with title exactly `Release checklist` (trimmed) and `done` set to `false`.
 - **Reload.** The helper reloads the page. The item is still listed. Artifacts: `add-persist.*`.
 
 ## Gotchas
 
-- The API rejects null, missing, empty and blank titles with 400 and trims valid ones. The UI shows only the generic `POST /api/tasks failed: 400` alert. Null and missing titles cannot be sent from the UI; they are covered by `TaskControllerTest`.
+- The API rejects null, missing, empty and blank titles with 400 and trims valid ones. The UI shows `Escribe un título antes de añadir la tarea.` for that 400. Null and missing titles cannot be sent from the UI; they are covered by `TaskControllerTest`.
 - The helper tolerates the 400 only inside the reject steps. Do not widen that exception.
 - Data is in memory. Restarting the backend loses the task, so a reload proves the API kept it and a relaunch does not.
 - A visible row alone is insufficient proof. The helper also reads the API.

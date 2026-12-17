@@ -80,6 +80,67 @@ describe('App', () => {
     vi.stubGlobal('fetch', vi.fn(() => jsonResponse({}, 500)))
     render(<App />)
 
-    expect(await screen.findByRole('alert')).toHaveTextContent('500')
+    expect(await screen.findByRole('alert')).toHaveTextContent('GET /api/tasks failed: 500')
+  })
+
+  it('shows a clear message when creating a task is rejected with 400', async () => {
+    const user = userEvent.setup()
+    let posts = 0
+    const fetchMock = vi.fn((path: string, init?: RequestInit) => {
+      const method = init?.method ?? 'GET'
+      if (method === 'GET') return jsonResponse(tasks)
+      if (method === 'POST' && path === '/api/tasks') {
+        posts += 1
+        if (posts === 1) return jsonResponse({}, 400)
+        const { title } = JSON.parse(init!.body as string)
+        const created = { id: 2, title, done: false, createdAt: '2026-12-17T00:00:01Z' }
+        tasks.push(created)
+        return jsonResponse(created, 201)
+      }
+      throw new Error(`unexpected ${method} ${path}`)
+    })
+    vi.stubGlobal('fetch', fetchMock)
+    render(<App />)
+    await screen.findByText('Escribir tests')
+
+    const input = screen.getByLabelText('Nueva tarea')
+    await user.type(input, 'Borrador')
+    await user.click(screen.getByRole('button', { name: 'Añadir' }))
+
+    expect(await screen.findByRole('alert')).toHaveTextContent(/^Escribe un título antes de añadir la tarea\.$/)
+    expect(input).toHaveValue('Borrador')
+    expect(fetchMock).toHaveBeenCalledWith(
+      '/api/tasks',
+      expect.objectContaining({ method: 'POST', body: JSON.stringify({ title: 'Borrador' }) }),
+    )
+
+    await user.clear(input)
+    await user.type(input, 'Tarea válida')
+    await user.click(screen.getByRole('button', { name: 'Añadir' }))
+
+    expect(await screen.findByText('Tarea válida')).toBeInTheDocument()
+    expect(screen.queryByRole('alert')).not.toBeInTheDocument()
+  })
+
+  it('shows the status when creating a task fails with 500', async () => {
+    const user = userEvent.setup()
+    vi.stubGlobal(
+      'fetch',
+      vi.fn((path: string, init?: RequestInit) => {
+        const method = init?.method ?? 'GET'
+        if (method === 'GET') return jsonResponse(tasks)
+        if (method === 'POST' && path === '/api/tasks') return jsonResponse({}, 500)
+        throw new Error(`unexpected ${method} ${path}`)
+      }),
+    )
+    render(<App />)
+    await screen.findByText('Escribir tests')
+
+    const input = screen.getByLabelText('Nueva tarea')
+    await user.type(input, 'Algo')
+    await user.click(screen.getByRole('button', { name: 'Añadir' }))
+
+    expect(await screen.findByRole('alert')).toHaveTextContent('POST /api/tasks failed: 500')
+    expect(input).toHaveValue('Algo')
   })
 })
