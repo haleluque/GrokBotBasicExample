@@ -30,7 +30,7 @@ Para verlo funcionar, arranca el back y el front en dos terminales y abre <http:
 | Método | Ruta | Cuerpo | Respuesta |
 | --- | --- | --- | --- |
 | `GET` | `/api/tasks` | | `200` con la lista |
-| `POST` | `/api/tasks` | `{"title": "..."}` | `201` con la tarea |
+| `POST` | `/api/tasks` | `{"title": "..."}` | `201` con la tarea (título recortado), `400` si el título falta, está vacío o en blanco |
 | `PATCH` | `/api/tasks/{id}` | `{"done": true}` | `200` con la tarea, `404` si no existe |
 | `DELETE` | `/api/tasks/{id}` | | `204`, `404` si no existe |
 
@@ -38,6 +38,6 @@ Para verlo funcionar, arranca el back y el front en dos terminales y abre <http:
 
 Estas carencias son el trabajo de prueba para los agentes. Cada una toca archivos distintos.
 
-- El back no valida el título: acepta vacío y `null`.
+- El front muestra un error genérico ("POST /api/tasks failed: 400") cuando el back rechaza un título, en vez de un mensaje claro.
 - `GET /api/tasks` no pagina ni filtra por estado.
 - El front no filtra la lista por estado.
