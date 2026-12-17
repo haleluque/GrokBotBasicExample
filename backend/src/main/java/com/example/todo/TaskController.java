@@ -10,6 +10,7 @@ import org.springframework.web.bind.annotation.PathVariable;
 import org.springframework.web.bind.annotation.PostMapping;
 import org.springframework.web.bind.annotation.RequestBody;
 import org.springframework.web.bind.annotation.RequestMapping;
+import org.springframework.web.bind.annotation.RequestParam;
 import org.springframework.web.bind.annotation.ResponseStatus;
 import org.springframework.web.bind.annotation.RestController;
 import org.springframework.web.server.ResponseStatusException;
@@ -29,8 +30,38 @@ public class TaskController {
     }
 
     @GetMapping
-    public List<Task> list() {
-        return service.list();
+    public ResponseEntity<List<Task>> list(
+            @RequestParam(required = false) String status,
+            @RequestParam(required = false) Integer page,
+            @RequestParam(required = false) Integer size) {
+        if (status != null && !status.equals("open") && !status.equals("done")) {
+            throw new ResponseStatusException(HttpStatus.BAD_REQUEST, "status must be open or done");
+        }
+        if (page != null && size == null) {
+            throw new ResponseStatusException(HttpStatus.BAD_REQUEST, "page requires size");
+        }
+        if (size != null && (size < 1 || size > 100)) {
+            throw new ResponseStatusException(HttpStatus.BAD_REQUEST, "size must be between 1 and 100");
+        }
+        if (page != null && page < 0) {
+            throw new ResponseStatusException(HttpStatus.BAD_REQUEST, "page must be >= 0");
+        }
+
+        List<Task> tasks = service.list();
+        if ("open".equals(status)) {
+            tasks = tasks.stream().filter(task -> !task.done()).toList();
+        } else if ("done".equals(status)) {
+            tasks = tasks.stream().filter(task -> task.done()).toList();
+        }
+
+        int total = tasks.size();
+        if (size != null) {
+            int pageIndex = page == null ? 0 : page;
+            long offset = (long) pageIndex * size;
+            tasks = tasks.stream().skip(offset).limit(size).toList();
+        }
+
+        return ResponseEntity.ok().header("X-Total-Count", Integer.toString(total)).body(tasks);
     }
 
     @PostMapping
