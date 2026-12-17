@@ -29,7 +29,7 @@ Para verlo funcionar, arranca el back y el front en dos terminales y abre <http:
 
 | Método | Ruta | Cuerpo | Respuesta |
 | --- | --- | --- | --- |
-| `GET` | `/api/tasks` | | `200` con la lista |
+| `GET` | `/api/tasks` | | `200` con la lista ordenada por `id` y la cabecera `X-Total-Count` (recuento tras filtrar, antes de paginar). Query opcional: `status` (`open` o `done`; si falta, todas; cualquier otro valor, vacío o en otro caso, es `400`; no se acepta `all`), `page` (entero `>= 0`) y `size` (entero de `1` a `100`). Sin `page` ni `size`, la lista filtrada completa; con `size` y sin `page`, `page` es `0`; con `page` y sin `size`, `400`; `page` negativo o `size` fuera de rango, `400`; una página más allá del final es `200` con `[]` y el `X-Total-Count` filtrado |
 | `POST` | `/api/tasks` | `{"title": "..."}` | `201` con la tarea (título recortado), `400` si el título falta, está vacío o en blanco |
 | `PATCH` | `/api/tasks/{id}` | `{"done": true}` | `200` con la tarea, `404` si no existe |
 | `DELETE` | `/api/tasks/{id}` | | `204`, `404` si no existe |
@@ -39,5 +39,4 @@ Para verlo funcionar, arranca el back y el front en dos terminales y abre <http:
 Estas carencias son el trabajo de prueba para los agentes. Cada una toca archivos distintos.
 
 - El front muestra un error genérico ("POST /api/tasks failed: 400") cuando el back rechaza un título, en vez de un mensaje claro.
-- `GET /api/tasks` no pagina ni filtra por estado.
 - El front no filtra la lista por estado.
