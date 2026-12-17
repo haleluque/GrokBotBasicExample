@@ -123,11 +123,11 @@ async function launch() {
   const frontendPort = await freePort()
   const runId = `${new Date().toISOString().replace(/[:.]/g, '-')}-${randomBytes(2).toString('hex')}`
 
-  // mvn is mvn.cmd on Windows, which Node cannot spawn directly; cmd.exe runs it without a shell option.
+  // The Maven Wrapper is mvnw.cmd on Windows, which Node cannot spawn directly; cmd.exe runs it without a shell option.
   const mvnArgs = ['-B', '-f', 'backend/pom.xml', 'spring-boot:run', `-Dspring-boot.run.arguments=--server.port=${backendPort}`]
   const backend = IS_WINDOWS
-    ? startProcess('backend', 'cmd.exe', ['/d', '/c', 'mvn', ...mvnArgs], {})
-    : startProcess('backend', 'mvn', mvnArgs, {})
+    ? startProcess('backend', 'cmd.exe', ['/d', '/c', 'backend\\mvnw.cmd', ...mvnArgs], {})
+    : startProcess('backend', path.join(ROOT, 'backend', 'mvnw'), mvnArgs, {})
   const frontend = startProcess(
     'frontend',
     process.execPath,

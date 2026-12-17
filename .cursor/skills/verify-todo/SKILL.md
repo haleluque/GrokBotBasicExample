@@ -13,7 +13,7 @@ Run every command from the repository root. One helper does everything:
 node .cursor/skills/verify-todo/scripts/verify.mjs <launch|doctor|drive <feature>|cleanup>
 ```
 
-Needs Java 21, Maven, Node, and a Chromium-based browser. If no browser is found, run `npx --prefix frontend playwright install chromium`.
+Needs Java 21, Node 22 or newer, network access, and a Chromium-based browser. Maven does not need to be installed: the helper runs the Maven Wrapper in `backend/`, which downloads Maven on first use. If no browser is found, run `npx --prefix frontend playwright install chromium`.
 
 ## Launch
 
@@ -21,8 +21,9 @@ Needs Java 21, Maven, Node, and a Chromium-based browser. If no browser is found
 node .cursor/skills/verify-todo/scripts/verify.mjs launch
 ```
 
-- Installs `frontend/node_modules` if missing, picks two free ports, starts the API (`mvn spring-boot:run`) and Vite, and prints `READY` with both URLs.
-- Ready means: the API answers `GET /api/tasks` with `[]`, and Vite proxies that call to the same API. Data is in memory, so every launch starts empty and needs no seed or migration. The first run downloads Maven dependencies and can take a few minutes.
+- Installs `frontend/node_modules` if missing, picks two free ports, starts the API (`backend/mvnw spring-boot:run`) and Vite, and prints `READY` with both URLs.
+- Ready means: the API answers `GET /api/tasks` with `[]`, and Vite proxies that call to the same API. Data is in memory, so every launch starts empty and needs no seed or migration. The first run downloads Maven and its dependencies and can take a few minutes.
+- Stop any other Vite dev server in this checkout first, including one started with `npm run dev:frontend`. Vite keeps a per-project lock in `frontend/node_modules/.vite/lock`, and launch fails with `vite:command-lock` while another one holds it.
 - State is in `.verify/state.json`. Logs are in `.verify/logs/backend.log` and `frontend.log`.
 - Isolation: ports are random and state is per checkout, so parallel worktrees do not clash. Launch refuses to start if this checkout still has a live instance. Run `cleanup` first and never drive an instance you did not start.
 

@@ -7,7 +7,7 @@ Lista de tareas pequeña para probar agentes en paralelo. Es un repositorio de p
 
 ## Requisitos
 
-Java 21, Maven 3.9 y Node 22 o superior (los tests pasan con Node 22.24).
+Java 21 y Node 22 o superior (los tests pasan con Node 22.24). Maven no hace falta: los scripts usan el Maven Wrapper de `backend/`, que lo descarga la primera vez.
 
 ## Comandos
 
