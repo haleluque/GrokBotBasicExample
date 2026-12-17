@@ -90,5 +90,4 @@ Run cleanup after a failed attempt too, so no server keeps a port.
 
 ## Known gaps
 
-- `POST /api/tasks` accepts empty titles today. When validation lands, update `features/add-task.md` and the `add` recipe in `verify.mjs`.
 - The API error alert (`role=alert`) is not covered: it needs a failing API, and the helper does not break the backend.

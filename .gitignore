@@ -12,3 +12,6 @@ backend/target/
 *.log
 
 .verify/
+
+# PR proof captured by agents; attach to the PR description instead
+docs/pr-evidence/

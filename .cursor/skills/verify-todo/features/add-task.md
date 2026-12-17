@@ -4,7 +4,8 @@ A user types a title and presses `Añadir`; the task appears at the end of the l
 
 ## Sub-features
 
-- `add-save` creates a task from a typed title and clears the input.
+- `add-reject-empty` and `add-reject-blank` show that an empty or whitespace-only title is refused: an alert appears, no row is added, and the API stores nothing.
+- `add-save` creates a task from a typed title (typed with surrounding spaces, stored trimmed) and clears the input.
 - `add-persist` keeps the task after a page reload.
 
 ## How to get to it (user POV)
@@ -18,12 +19,14 @@ Preconditions:
 
 - A fresh instance is healthy and the task list is empty.
 
-- **Type and save.** Run `node .cursor/skills/verify-todo/scripts/verify.mjs drive add`. The helper fills `Nueva tarea` with `Release checklist` and chooses `Añadir`. A list item `Release checklist` appears and the textbox is empty. Artifacts: `add-save.*`.
-- **Confirm stored state.** The saved `add-save.api.json` holds exactly one task with title `Release checklist` and `done` set to `false`.
+- **Reject empty and blank.** Run `node .cursor/skills/verify-todo/scripts/verify.mjs drive add`. The helper first submits an empty textbox, then `   `. Each time an alert containing `400` appears, no list item exists, and `add-reject-*.api.json` is `[]`. The expected `HTTP 400 POST` lines are removed from the failure list; any other error still fails the run. Artifacts: `add-reject-empty.*`, `add-reject-blank.*`.
+- **Type and save.** The same run fills `Nueva tarea` with `  Release checklist  ` (two spaces on each side) and chooses `Añadir`. The alert is gone, a list item `Release checklist` appears and the textbox is empty. Artifacts: `add-save.*`.
+- **Confirm stored state.** The saved `add-save.api.json` holds exactly one task with title exactly `Release checklist` (trimmed) and `done` set to `false`.
 - **Reload.** The helper reloads the page. The item is still listed. Artifacts: `add-persist.*`.
 
 ## Gotchas
 
-- The API accepts empty and whitespace titles today, and does not trim. Do not assert on those cases until validation exists, and update this file when it does.
+- The API rejects null, missing, empty and blank titles with 400 and trims valid ones. The UI shows only the generic `POST /api/tasks failed: 400` alert. Null and missing titles cannot be sent from the UI; they are covered by `TaskControllerTest`.
+- The helper tolerates the 400 only inside the reject steps. Do not widen that exception.
 - Data is in memory. Restarting the backend loses the task, so a reload proves the API kept it and a relaunch does not.
 - A visible row alone is insufficient proof. The helper also reads the API.
