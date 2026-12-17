@@ -239,7 +239,7 @@ const until = async (description, probe, timeoutMs = 10_000) => {
   assert.fail(`Timed out: ${description}`)
 }
 
-function createFeatures({ page, api, apiUrl, proof }) {
+function createFeatures({ page, api, apiUrl, proof, consoleErrors }) {
   const seed = async (title) => {
     const response = await fetch(apiUrl, {
       method: 'POST',
@@ -273,15 +273,33 @@ function createFeatures({ page, api, apiUrl, proof }) {
     async add() {
       await page.goto('/')
       await page.getByRole('heading', { name: 'Tareas' }).waitFor()
-      await page.getByRole('textbox', { name: 'Nueva tarea' }).fill('Release checklist')
+
+      // Rejection: the API answers 400 for empty and blank titles. The 400 is expected here, so it is
+      // removed from the failure list; any other error still fails the run.
+      for (const [step, typed] of [['add-reject-empty', ''], ['add-reject-blank', '   ']]) {
+        await page.getByRole('textbox', { name: 'Nueva tarea' }).fill(typed)
+        await page.getByRole('button', { name: 'Añadir' }).click()
+        await page.getByRole('alert').filter({ hasText: '400' }).waitFor()
+        assert.equal(await page.getByRole('listitem').count(), 0, `${step}: no row may appear`)
+        assert.deepEqual(await api(), [], `${step}: API must store nothing`)
+        await proof(step, step)
+        await sleep(300) // let the browser's own "Failed to load resource" console line arrive
+        const expected = consoleErrors.filter((e) => e.startsWith('HTTP 400 POST') || /Failed to load resource.*400/.test(e))
+        assert.ok(expected.some((e) => e.startsWith('HTTP 400 POST')), `${step}: expected the API to answer 400`)
+        consoleErrors.splice(0, consoleErrors.length, ...consoleErrors.filter((e) => !expected.includes(e)))
+      }
+
+      // Save: surrounding spaces are typed on purpose; the API must trim them.
+      await page.getByRole('textbox', { name: 'Nueva tarea' }).fill('  Release checklist  ')
       await page.getByRole('button', { name: 'Añadir' }).click()
       await item('Release checklist').waitFor()
+      assert.equal(await page.getByRole('alert').count(), 0, 'add-save: the error must clear after a valid add')
       assert.equal(await page.getByRole('textbox', { name: 'Nueva tarea' }).inputValue(), '', 'add-clear: input must be emptied')
       await proof('add-save', 'add-save')
 
       const stored = await api()
       assert.equal(stored.length, 1)
-      assert.equal(stored[0].title, 'Release checklist')
+      assert.equal(stored[0].title, 'Release checklist', 'add-trim: stored title must have no surrounding spaces')
       assert.equal(stored[0].done, false)
 
       await page.reload()
@@ -360,7 +378,7 @@ async function drive(featureId) {
     console.log(`  proof ${featureId}/${step}`)
   }
 
-  const features = createFeatures({ page, api, apiUrl, proof })
+  const features = createFeatures({ page, api, apiUrl, proof, consoleErrors })
   if (!features[featureId]) fail(`Unknown feature "${featureId}". Use one of: ${Object.keys(features).join(', ')}`)
 
   let failure

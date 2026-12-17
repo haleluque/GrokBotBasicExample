@@ -1,0 +1,7 @@
+- main:
+  - heading "Tareas" [level=1]
+  - textbox "Nueva tarea":
+    - /placeholder: Qué hay que hacer
+  - button "Añadir"
+  - alert: "POST /api/tasks failed: 400"
+  - list

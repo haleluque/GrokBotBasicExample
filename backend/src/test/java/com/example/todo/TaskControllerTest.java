@@ -48,6 +48,44 @@ class TaskControllerTest {
             .andExpect(jsonPath("$.done").value(false));
     }
 
+    private void assertCreateRejected(String body) throws Exception {
+        mvc.perform(post("/api/tasks")
+                .contentType(MediaType.APPLICATION_JSON)
+                .content(body))
+            .andExpect(status().isBadRequest());
+        mvc.perform(get("/api/tasks")).andExpect(jsonPath("$.length()").value(0));
+    }
+
+    @Test
+    void createRejectsEmptyTitle() throws Exception {
+        assertCreateRejected("{\"title\":\"\"}");
+    }
+
+    @Test
+    void createRejectsBlankTitle() throws Exception {
+        assertCreateRejected("{\"title\":\"   \\t \"}");
+    }
+
+    @Test
+    void createRejectsNullTitle() throws Exception {
+        assertCreateRejected("{\"title\":null}");
+    }
+
+    @Test
+    void createRejectsMissingTitle() throws Exception {
+        assertCreateRejected("{}");
+    }
+
+    @Test
+    void createTrimsSurroundingWhitespace() throws Exception {
+        mvc.perform(post("/api/tasks")
+                .contentType(MediaType.APPLICATION_JSON)
+                .content("{\"title\":\"  Escribir tests \\t\"}"))
+            .andExpect(status().isCreated())
+            .andExpect(jsonPath("$.title").value("Escribir tests"));
+        mvc.perform(get("/api/tasks")).andExpect(jsonPath("$[0].title").value("Escribir tests"));
+    }
+
     @Test
     void listReturnsTasksInCreationOrder() throws Exception {
         createTask("primera");

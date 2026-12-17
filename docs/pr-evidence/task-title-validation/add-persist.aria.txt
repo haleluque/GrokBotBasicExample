@@ -1,0 +1,10 @@
+- main:
+  - heading "Tareas" [level=1]
+  - textbox "Nueva tarea":
+    - /placeholder: Qué hay que hacer
+  - button "Añadir"
+  - list:
+    - listitem:
+      - checkbox "Release checklist"
+      - text: Release checklist
+      - button "Borrar Release checklist": Borrar
