@@ -39,4 +39,3 @@ Para verlo funcionar, arranca el back y el front en dos terminales y abre <http:
 Estas carencias son el trabajo de prueba para los agentes. Cada una toca archivos distintos.
 
 - El front muestra un error genérico ("POST /api/tasks failed: 400") cuando el back rechaza un título, en vez de un mensaje claro.
-- El front no filtra la lista por estado.

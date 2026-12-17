@@ -1,14 +1,48 @@
 import { useEffect, useState, type FormEvent } from 'react'
 import { createTask, deleteTask, listTasks, setTaskDone, type Task } from './api'
 
+type TaskFilter = 'all' | 'open' | 'done'
+
+const FILTERS: { id: TaskFilter; label: string }[] = [
+  { id: 'all', label: 'Todas' },
+  { id: 'open', label: 'Pendientes' },
+  { id: 'done', label: 'Completadas' },
+]
+
+function statusFor(filter: TaskFilter): 'open' | 'done' | undefined {
+  if (filter === 'all') return undefined
+  return filter
+}
+
+function shows(filter: TaskFilter, task: Task): boolean {
+  const status = statusFor(filter)
+  if (status === 'open') return !task.done
+  if (status === 'done') return task.done
+  return true
+}
+
 export default function App() {
   const [tasks, setTasks] = useState<Task[]>([])
   const [title, setTitle] = useState('')
   const [error, setError] = useState<string | null>(null)
+  const [filter, setFilter] = useState<TaskFilter>('all')
 
   useEffect(() => {
-    listTasks().then(setTasks, (e: Error) => setError(e.message))
-  }, [])
+    let active = true
+    listTasks(statusFor(filter)).then(
+      (next) => {
+        if (!active) return
+        setError(null)
+        setTasks(next)
+      },
+      (e: Error) => {
+        if (active) setError(e.message)
+      },
+    )
+    return () => {
+      active = false
+    }
+  }, [filter])
 
   async function run(action: () => Promise<void>) {
     try {
@@ -23,7 +57,7 @@ export default function App() {
     event.preventDefault()
     return run(async () => {
       const created = await createTask(title)
-      setTasks((current) => [...current, created])
+      setTasks((current) => (shows(filter, created) ? [...current, created] : current))
       setTitle('')
     })
   }
@@ -31,7 +65,11 @@ export default function App() {
   const toggle = (task: Task) =>
     run(async () => {
       const updated = await setTaskDone(task.id, !task.done)
-      setTasks((current) => current.map((t) => (t.id === updated.id ? updated : t)))
+      setTasks((current) =>
+        shows(filter, updated)
+          ? current.map((t) => (t.id === updated.id ? updated : t))
+          : current.filter((t) => t.id !== updated.id),
+      )
     })
 
   const remove = (task: Task) =>
@@ -53,6 +91,13 @@ export default function App() {
         <button type="submit">Añadir</button>
       </form>
       {error && <p role="alert">{error}</p>}
+      <div className="filters" role="group" aria-label="Filtrar tareas">
+        {FILTERS.map((item) => (
+          <button key={item.id} type="button" aria-pressed={filter === item.id} onClick={() => setFilter(item.id)}>
+            {item.label}
+          </button>
+        ))}
+      </div>
       <ul>
         {tasks.map((task) => (
           <li key={task.id}>

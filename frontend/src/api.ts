@@ -16,7 +16,8 @@ async function request<T>(path: string, init?: RequestInit): Promise<T> {
   return response.status === 204 ? (undefined as T) : ((await response.json()) as T)
 }
 
-export const listTasks = () => request<Task[]>('/api/tasks')
+export const listTasks = (status?: 'open' | 'done') =>
+  request<Task[]>(status === undefined ? '/api/tasks' : `/api/tasks?status=${status}`)
 
 export const createTask = (title: string) =>
   request<Task>('/api/tasks', { method: 'POST', body: JSON.stringify({ title }) })
