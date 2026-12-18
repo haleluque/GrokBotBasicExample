@@ -362,4 +362,84 @@ describe('App', () => {
     expect(screen.getByRole('alert')).toHaveTextContent('500')
     expect(screen.getByText('Escribir tests')).toBeInTheDocument()
   })
+
+  it('keeps a mutation error when an older list load fails', async () => {
+    const user = userEvent.setup()
+    let releaseList: (response: Response) => void = () => {}
+    vi.stubGlobal(
+      'fetch',
+      vi.fn((path: string, init?: RequestInit) => {
+        const method = init?.method ?? 'GET'
+        if (method === 'GET' && path === '/api/tasks') {
+          return new Promise<Response>((resolve) => {
+            releaseList = resolve
+          })
+        }
+        if (method === 'POST') return jsonResponse({}, 500)
+        throw new Error(`${method} ${path}`)
+      }),
+    )
+
+    render(<App />)
+    await user.type(screen.getByLabelText('Nueva tarea'), 'Revisar PR')
+    await user.click(screen.getByRole('button', { name: 'Añadir' }))
+    expect(await screen.findByRole('alert')).toHaveTextContent('POST /api/tasks failed: 500')
+
+    await act(async () => {
+      releaseList(new Response('nope', { status: 503 }))
+    })
+
+    expect(screen.getByRole('alert')).toHaveTextContent('POST /api/tasks failed: 500')
+  })
+
+  it('shows the active filter when a later reload fails', async () => {
+    const user = userEvent.setup()
+    let releaseOpen: (response: Response) => void = () => {}
+    let openCalls = 0
+    vi.stubGlobal(
+      'fetch',
+      vi.fn((path: string, init?: RequestInit) => {
+        const method = init?.method ?? 'GET'
+        if (method === 'GET' && path === '/api/tasks') {
+          return jsonResponse([
+            { id: 1, title: 'Escribir tests', done: false, createdAt: '2026-12-17T00:00:00Z' },
+            { id: 2, title: 'Hecho', done: true, createdAt: '2026-12-17T00:00:02Z' },
+          ])
+        }
+        if (method === 'GET' && path === '/api/tasks?status=open') {
+          openCalls += 1
+          if (openCalls === 1) {
+            return new Promise<Response>((resolve) => {
+              releaseOpen = resolve
+            })
+          }
+          return jsonResponse({}, 500)
+        }
+        if (method === 'PATCH') {
+          return jsonResponse({ id: 1, title: 'Escribir tests', done: true, createdAt: '2026-12-17T00:00:00Z' })
+        }
+        throw new Error(`${method} ${path}`)
+      }),
+    )
+
+    render(<App />)
+    await screen.findByText('Hecho')
+    await user.click(screen.getByRole('button', { name: 'Pendientes' }))
+    await user.click(screen.getByRole('checkbox', { name: 'Escribir tests' }))
+
+    expect(await screen.findByRole('alert')).toHaveTextContent('GET /api/tasks?status=open failed: 500')
+
+    await act(async () => {
+      releaseOpen(
+        new Response(JSON.stringify([{ id: 1, title: 'Escribir tests', done: false, createdAt: '2026-12-17T00:00:00Z' }]), {
+          status: 200,
+        }),
+      )
+    })
+
+    expect(screen.getByRole('button', { name: 'Pendientes', pressed: true })).toBeInTheDocument()
+    expect(screen.getByText('Escribir tests')).toBeInTheDocument()
+    expect(screen.queryByText('Hecho')).not.toBeInTheDocument()
+    expect(screen.getByRole('alert')).toHaveTextContent('GET /api/tasks?status=open failed: 500')
+  })
 })

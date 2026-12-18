@@ -22,18 +22,28 @@ export default function App() {
   const filterRef = useRef(filter)
   const listGen = useRef(0)
   const errorGen = useRef(0)
+  const failedGens = useRef(new Set<number>())
+
+  function newerRequestOpen(gen: number) {
+    for (let next = gen + 1; next <= listGen.current; next += 1) {
+      if (!failedGens.current.has(next)) return true
+    }
+    return false
+  }
 
   function load(active: TaskFilter) {
     const gen = ++listGen.current
     const errorsBefore = errorGen.current
     return listTasks(statusFor(active)).then(
       (next) => {
-        if (gen !== listGen.current) return
+        if (active !== filterRef.current || newerRequestOpen(gen)) return
         setTasks(next)
-        if (errorsBefore === errorGen.current) setError(null)
+        if (gen === listGen.current && errorsBefore === errorGen.current) setError(null)
       },
       (e: Error) => {
-        if (gen === listGen.current) setError(e.message)
+        failedGens.current.add(gen)
+        if (gen !== listGen.current || errorsBefore !== errorGen.current) return
+        setError(e.message)
       },
     )
   }
