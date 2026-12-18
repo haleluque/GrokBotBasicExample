@@ -33,9 +33,3 @@ Para verlo funcionar, arranca el back y el front en dos terminales y abre <http:
 | `POST` | `/api/tasks` | `{"title": "..."}` | `201` con la tarea (título recortado), `400` si el título falta, está vacío o en blanco |
 | `PATCH` | `/api/tasks/{id}` | `{"done": true}` | `200` con la tarea, `404` si no existe |
 | `DELETE` | `/api/tasks/{id}` | | `204`, `404` si no existe |
-
-## Qué falta a propósito
-
-Estas carencias son el trabajo de prueba para los agentes. Cada una toca archivos distintos.
-
-- El front muestra un error genérico ("POST /api/tasks failed: 400") cuando el back rechaza un título, en vez de un mensaje claro.

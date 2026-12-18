@@ -279,7 +279,7 @@ function createFeatures({ page, api, apiUrl, proof, consoleErrors }) {
       for (const [step, typed] of [['add-reject-empty', ''], ['add-reject-blank', '   ']]) {
         await page.getByRole('textbox', { name: 'Nueva tarea' }).fill(typed)
         await page.getByRole('button', { name: 'Añadir' }).click()
-        await page.getByRole('alert').filter({ hasText: '400' }).waitFor()
+        await page.getByRole('alert').filter({ hasText: /^Escribe un título antes de añadir la tarea\.$/ }).waitFor()
         assert.equal(await page.getByRole('listitem').count(), 0, `${step}: no row may appear`)
         assert.deepEqual(await api(), [], `${step}: API must store nothing`)
         await proof(step, step)
