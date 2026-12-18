@@ -41,3 +41,15 @@ li {
 [role='alert'] {
   color: #b00020;
 }
+
+.filters {
+  display: flex;
+  gap: 0.5rem;
+  margin: 1rem 0;
+}
+
+.filters button[aria-pressed='true'] {
+  background: #1d1d1f;
+  color: #fff;
+  border-color: #1d1d1f;
+}

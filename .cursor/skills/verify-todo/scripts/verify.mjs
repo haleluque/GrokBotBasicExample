@@ -2,7 +2,7 @@
 // Verification harness for the todo app. Usage:
 //   node .cursor/skills/verify-todo/scripts/verify.mjs launch
 //   node .cursor/skills/verify-todo/scripts/verify.mjs doctor
-//   node .cursor/skills/verify-todo/scripts/verify.mjs drive <list|add|toggle|delete>
+//   node .cursor/skills/verify-todo/scripts/verify.mjs drive <list|add|toggle|delete|filter>
 //   node .cursor/skills/verify-todo/scripts/verify.mjs cleanup
 // Run it from the repository root. State lives in .verify/ (gitignored).
 
@@ -344,6 +344,71 @@ function createFeatures({ page, api, apiUrl, proof, consoleErrors }) {
       await item('Keep me').waitFor()
       assert.equal(await item('Delete me').count(), 0, 'delete-persist: stays deleted after reload')
     },
+
+    async filter() {
+      const openTask = await seed('Still open')
+      const doneTask = await seed('Already done')
+      assert.equal(openTask.done, false, 'filter: the first fixture starts open')
+      const patched = await fetch(`${apiUrl}/${doneTask.id}`, {
+        method: 'PATCH',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ done: true }),
+      })
+      assert.equal(patched.status, 200, 'filter: marking the second fixture done failed')
+
+      await page.goto('/')
+      await page.getByRole('heading', { name: 'Tareas' }).waitFor()
+      await page.getByRole('group', { name: 'Filtrar tareas' }).waitFor()
+      const pressed = (name) => page.getByRole('button', { name, exact: true }).getAttribute('aria-pressed')
+
+      await item('Still open').waitFor()
+      await item('Already done').waitFor()
+      assert.equal(await page.getByRole('listitem').count(), 2, 'filter-all: expected both tasks')
+      assert.equal(await pressed('Todas'), 'true', 'filter-all: Todas is pressed')
+      assert.equal(await pressed('Pendientes'), 'false', 'filter-all: Pendientes is not pressed')
+      assert.equal(await pressed('Completadas'), 'false', 'filter-all: Completadas is not pressed')
+      assert.equal(await page.getByRole('checkbox', { name: 'Still open' }).isChecked(), false)
+      assert.equal(await page.getByRole('checkbox', { name: 'Already done' }).isChecked(), true)
+      await proof('filter-all', 'filter-all')
+
+      await page.getByRole('button', { name: 'Pendientes', exact: true }).click()
+      await item('Already done').waitFor({ state: 'detached' })
+      await item('Still open').waitFor()
+      assert.equal(await page.getByRole('listitem').count(), 1, 'filter-open: only the open task stays')
+      assert.equal(await pressed('Pendientes'), 'true', 'filter-open: Pendientes is pressed')
+      assert.equal(await pressed('Todas'), 'false', 'filter-open: Todas is not pressed')
+      assert.equal(await pressed('Completadas'), 'false', 'filter-open: Completadas is not pressed')
+      assert.equal(await page.getByRole('checkbox', { name: 'Still open' }).isChecked(), false)
+      await proof('filter-open', 'filter-open')
+
+      await page.getByRole('button', { name: 'Completadas', exact: true }).click()
+      await item('Still open').waitFor({ state: 'detached' })
+      await item('Already done').waitFor()
+      assert.equal(await page.getByRole('listitem').count(), 1, 'filter-done: only the done task stays')
+      assert.equal(await pressed('Completadas'), 'true', 'filter-done: Completadas is pressed')
+      assert.equal(await pressed('Todas'), 'false', 'filter-done: Todas is not pressed')
+      assert.equal(await pressed('Pendientes'), 'false', 'filter-done: Pendientes is not pressed')
+      assert.equal(await page.getByRole('checkbox', { name: 'Already done' }).isChecked(), true)
+      await proof('filter-done', 'filter-done')
+
+      await page.getByRole('button', { name: 'Todas', exact: true }).click()
+      await item('Still open').waitFor()
+      await item('Already done').waitFor()
+      assert.equal(await page.getByRole('listitem').count(), 2, 'filter-all-again: both tasks return')
+      assert.equal(await pressed('Todas'), 'true', 'filter-all-again: Todas is pressed')
+      assert.equal(await pressed('Pendientes'), 'false', 'filter-all-again: Pendientes is not pressed')
+      assert.equal(await pressed('Completadas'), 'false', 'filter-all-again: Completadas is not pressed')
+      await proof('filter-all-again', 'filter-all-again')
+
+      assert.deepEqual(
+        (await api()).map((task) => ({ title: task.title, done: task.done })),
+        [
+          { title: 'Still open', done: false },
+          { title: 'Already done', done: true },
+        ],
+        'filter: the stored list stays unfiltered',
+      )
+    },
   }
 }
 
@@ -421,5 +486,5 @@ const [command, argument] = process.argv.slice(2)
 if (!existsSync(path.join(ROOT, 'backend', 'pom.xml'))) fail('Run this from the repository root.')
 
 const commands = { launch, doctor, drive: () => drive(argument), cleanup }
-if (!commands[command]) fail('Usage: verify.mjs <launch|doctor|drive <list|add|toggle|delete>|cleanup>')
+if (!commands[command]) fail('Usage: verify.mjs <launch|doctor|drive <list|add|toggle|delete|filter>|cleanup>')
 await commands[command]()
