@@ -41,3 +41,4 @@ Each feature file starts with an H1 title and one paragraph describing the user-
 - [Complete a task](./complete-task.md) covers marking a task done, undoing it, and persistence. Feature ID `toggle`.
 - [Delete a task](./delete-task.md) covers removing one task without touching the others. Feature ID `delete`.
 - [Filter tasks](./filter-tasks.md) covers all tasks, open tasks, and done tasks. Feature ID `filter`.
+- [Edit a task title](./edit-task.md) covers saving a new title, rejecting a blank one, cancelling, and persistence. Feature ID `edit`.

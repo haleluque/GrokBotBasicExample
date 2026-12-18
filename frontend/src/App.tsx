@@ -1,5 +1,5 @@
 import { useEffect, useRef, useState, type FormEvent } from 'react'
-import { createTask, deleteTask, listTasks, setTaskDone, type Task } from './api'
+import { createTask, deleteTask, listTasks, setTaskDone, updateTaskTitle, type Task } from './api'
 
 type TaskFilter = 'all' | 'open' | 'done'
 
@@ -19,10 +19,13 @@ export default function App() {
   const [title, setTitle] = useState('')
   const [error, setError] = useState<string | null>(null)
   const [filter, setFilter] = useState<TaskFilter>('all')
+  const [editing, setEditing] = useState<{ id: number; title: string } | null>(null)
+  const [draft, setDraft] = useState('')
   const filterRef = useRef(filter)
   const listGen = useRef(0)
   const errorGen = useRef(0)
   const failedGens = useRef(new Set<number>())
+  const editEpoch = useRef(0)
 
   function newerRequestOpen(gen: number) {
     for (let next = gen + 1; next <= listGen.current; next += 1) {
@@ -31,9 +34,9 @@ export default function App() {
     return false
   }
 
-  function load(active: TaskFilter) {
+  function load(active: TaskFilter, sinceError?: number) {
     const gen = ++listGen.current
-    const errorsBefore = errorGen.current
+    const errorsBefore = sinceError ?? errorGen.current
     return listTasks(statusFor(active)).then(
       (next) => {
         if (active !== filterRef.current || newerRequestOpen(gen)) return
@@ -87,6 +90,38 @@ export default function App() {
       await load(filterRef.current)
     })
 
+  function beginEdit(task: Task) {
+    editEpoch.current += 1
+    setEditing({ id: task.id, title: task.title })
+    setDraft(task.title)
+  }
+
+  function cancelEdit() {
+    editEpoch.current += 1
+    setEditing(null)
+    setDraft('')
+  }
+
+  function saveEdit(task: Task) {
+    const epoch = ++editEpoch.current
+    const titleToSave = draft
+    const errorsBefore = errorGen.current
+    setError(null)
+    return updateTaskTitle(task.id, titleToSave).then(
+      async () => {
+        if (epoch !== editEpoch.current) return
+        setEditing((current) => (current?.id === task.id ? null : current))
+        await load(filterRef.current, errorsBefore)
+      },
+      (e: Error) => {
+        if (epoch !== editEpoch.current) return
+        if (errorGen.current !== errorsBefore) return
+        errorGen.current += 1
+        setError(e.message)
+      },
+    )
+  }
+
   return (
     <main>
       <h1>Tareas</h1>
@@ -110,13 +145,45 @@ export default function App() {
       <ul>
         {tasks.map((task) => (
           <li key={task.id}>
-            <label>
-              <input type="checkbox" checked={task.done} onChange={() => toggle(task)} />
-              <span className={task.done ? 'done' : undefined}>{task.title}</span>
-            </label>
-            <button onClick={() => remove(task)} aria-label={`Borrar ${task.title}`}>
-              Borrar
-            </button>
+            {editing?.id === task.id ? (
+              <form
+                className="edit-form"
+                onSubmit={(event) => {
+                  event.preventDefault()
+                  void saveEdit(task)
+                }}
+                onKeyDown={(event) => {
+                  if (event.key !== 'Escape') return
+                  event.preventDefault()
+                  cancelEdit()
+                }}
+              >
+                <input
+                  aria-label={`Título de ${editing.title}`}
+                  value={draft}
+                  onChange={(event) => setDraft(event.target.value)}
+                />
+                <button type="submit">Guardar</button>
+                <button type="button" onClick={cancelEdit}>
+                  Cancelar
+                </button>
+              </form>
+            ) : (
+              <>
+                <label>
+                  <input type="checkbox" checked={task.done} onChange={() => toggle(task)} />
+                  <span className={task.done ? 'done' : undefined}>{task.title}</span>
+                </label>
+                <span className="row-actions">
+                  <button type="button" onClick={() => beginEdit(task)} aria-label={`Editar ${task.title}`}>
+                    Editar
+                  </button>
+                  <button onClick={() => remove(task)} aria-label={`Borrar ${task.title}`}>
+                    Borrar
+                  </button>
+                </span>
+              </>
+            )}
           </li>
         ))}
       </ul>

@@ -53,3 +53,12 @@ li {
   color: #fff;
   border-color: #1d1d1f;
 }
+
+.row-actions {
+  display: flex;
+  gap: 0.5rem;
+}
+
+.edit-form {
+  flex: 1;
+}

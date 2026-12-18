@@ -2,7 +2,7 @@
 // Verification harness for the todo app. Usage:
 //   node .cursor/skills/verify-todo/scripts/verify.mjs launch
 //   node .cursor/skills/verify-todo/scripts/verify.mjs doctor
-//   node .cursor/skills/verify-todo/scripts/verify.mjs drive <list|add|toggle|delete|filter>
+//   node .cursor/skills/verify-todo/scripts/verify.mjs drive <list|add|toggle|delete|filter|edit>
 //   node .cursor/skills/verify-todo/scripts/verify.mjs cleanup
 // Run it from the repository root. State lives in .verify/ (gitignored).
 
@@ -409,6 +409,90 @@ function createFeatures({ page, api, apiUrl, proof, consoleErrors }) {
         'filter: the stored list stays unfiltered',
       )
     },
+
+    async edit() {
+      const created = await seed('Edit me')
+      const other = await seed('Leave me')
+      await page.goto('/')
+      await item('Edit me').waitFor()
+      await item('Leave me').waitFor()
+
+      await page.getByRole('button', { name: 'Editar Edit me' }).click()
+      const editor = page.getByRole('textbox', { name: 'Título de Edit me' })
+      await editor.waitFor()
+      assert.equal(await editor.inputValue(), 'Edit me', 'edit-cancel: the textbox starts with the current title')
+      await editor.fill('Not this')
+      await page.getByRole('button', { name: 'Cancelar', exact: true }).click()
+      await editor.waitFor({ state: 'detached' })
+      await item('Edit me').waitFor()
+      assert.equal(await item('Not this').count(), 0, 'edit-cancel: the discarded title is not listed')
+      assert.deepEqual(
+        (await api()).map((task) => ({ id: task.id, title: task.title, done: task.done, createdAt: task.createdAt })),
+        [
+          { id: created.id, title: 'Edit me', done: false, createdAt: created.createdAt },
+          { id: other.id, title: 'Leave me', done: false, createdAt: other.createdAt },
+        ],
+        'edit-cancel: the API is unchanged',
+      )
+      await proof('edit-cancel', 'edit-cancel')
+
+      // Rejection: the API answers 400 for empty and blank titles. The 400 is expected here, so it is
+      // removed from the failure list; any other error still fails the run. The editor stays open.
+      await page.getByRole('button', { name: 'Editar Edit me' }).click()
+      for (const [step, typed] of [
+        ['edit-reject-empty', ''],
+        ['edit-reject-blank', '   '],
+      ]) {
+        const rejecting = page.getByRole('textbox', { name: 'Título de Edit me' })
+        await rejecting.waitFor()
+        await rejecting.fill(typed)
+        const rejected = page.waitForResponse(
+          (response) =>
+            response.request().method() === 'PUT' && response.url().includes('/api/tasks/') && response.status() === 400,
+        )
+        await page.getByRole('button', { name: 'Guardar', exact: true }).click()
+        await rejected
+        await page.getByRole('alert').filter({ hasText: /^Escribe un título antes de guardar\.$/ }).waitFor()
+        assert.equal(await rejecting.inputValue(), typed, `${step}: the typed title stays in the textbox`)
+        assert.equal(await page.getByRole('button', { name: 'Editar Edit me' }).count(), 0, `${step}: the row stays in edit mode`)
+        assert.equal(
+          (await api()).find((task) => task.id === created.id)?.title,
+          'Edit me',
+          `${step}: API title must stay unchanged`,
+        )
+        await proof(step, step)
+        await sleep(300) // let the browser's own "Failed to load resource" console line arrive
+        const expected = consoleErrors.filter((entry) => entry.startsWith('HTTP 400 PUT') || /Failed to load resource.*400/.test(entry))
+        assert.ok(expected.some((entry) => entry.startsWith('HTTP 400 PUT')), `${step}: expected the API to answer 400`)
+        consoleErrors.splice(0, consoleErrors.length, ...consoleErrors.filter((entry) => !expected.includes(entry)))
+      }
+
+      const saving = page.getByRole('textbox', { name: 'Título de Edit me' })
+      await saving.fill('  Revised title  ')
+      await page.getByRole('button', { name: 'Guardar', exact: true }).click()
+      await item('Revised title').waitFor()
+      await item('Leave me').waitFor()
+      assert.equal(await page.getByRole('alert').count(), 0, 'edit-save: the error must clear after a valid save')
+      assert.equal(await page.getByRole('textbox', { name: 'Título de Edit me' }).count(), 0, 'edit-save: the editor closes')
+      await proof('edit-save', 'edit-save')
+
+      const stored = await api()
+      const edited = stored.find((task) => task.id === created.id)
+      const untouched = stored.find((task) => task.id === other.id)
+      assert.ok(edited, 'edit-save: the edited task is still stored')
+      assert.equal(edited.title, 'Revised title', 'edit-save: stored title must have no surrounding spaces')
+      assert.equal(edited.done, created.done, 'edit-save: done must not change')
+      assert.equal(edited.createdAt, created.createdAt, 'edit-save: createdAt must not change')
+      assert.equal(untouched?.title, 'Leave me', 'edit-save: the other task keeps its title')
+      assert.equal(untouched?.done, other.done, 'edit-save: the other task keeps done')
+      assert.equal(untouched?.createdAt, other.createdAt, 'edit-save: the other task keeps createdAt')
+
+      await page.reload()
+      await item('Revised title').waitFor()
+      await item('Leave me').waitFor()
+      assert.equal(await page.getByRole('checkbox', { name: 'Revised title' }).isChecked(), false, 'edit-persist: still open after reload')
+      await proof('edit-persist', 'edit-persist')
+    },
   }
 }
 
@@ -486,5 +570,5 @@ const [command, argument] = process.argv.slice(2)
 if (!existsSync(path.join(ROOT, 'backend', 'pom.xml'))) fail('Run this from the repository root.')
 
 const commands = { launch, doctor, drive: () => drive(argument), cleanup }
-if (!commands[command]) fail('Usage: verify.mjs <launch|doctor|drive <list|add|toggle|delete|filter>|cleanup>')
+if (!commands[command]) fail('Usage: verify.mjs <launch|doctor|drive <list|add|toggle|delete|filter|edit>|cleanup>')
 await commands[command]()
