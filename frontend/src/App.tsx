@@ -21,11 +21,16 @@ export default function App() {
   const [filter, setFilter] = useState<TaskFilter>('all')
   const [editing, setEditing] = useState<{ id: number; title: string } | null>(null)
   const [draft, setDraft] = useState('')
+  const [pendingSaveId, setPendingSaveId] = useState<number | null>(null)
   const filterRef = useRef(filter)
   const listGen = useRef(0)
   const errorGen = useRef(0)
   const failedGens = useRef(new Set<number>())
-  const editEpoch = useRef(0)
+  const editSession = useRef(0)
+  const editingRef = useRef(editing)
+  const draftRef = useRef(draft)
+  const savingIds = useRef(new Set<number>())
+  const cancelEditRef = useRef<() => void>(() => {})
 
   function newerRequestOpen(gen: number) {
     for (let next = gen + 1; next <= listGen.current; next += 1) {
@@ -59,6 +64,21 @@ export default function App() {
     }
   }, [filter])
 
+  useEffect(() => {
+    cancelEditRef.current = cancelEdit
+  })
+
+  useEffect(() => {
+    if (editing === null) return
+    const onKeyDown = (event: KeyboardEvent) => {
+      if (event.key !== 'Escape') return
+      event.preventDefault()
+      cancelEditRef.current()
+    }
+    document.addEventListener('keydown', onKeyDown)
+    return () => document.removeEventListener('keydown', onKeyDown)
+  }, [editing])
+
   async function run(action: () => Promise<void>) {
     try {
       setError(null)
@@ -91,30 +111,57 @@ export default function App() {
     })
 
   function beginEdit(task: Task) {
-    editEpoch.current += 1
-    setEditing({ id: task.id, title: task.title })
+    editSession.current += 1
+    const next = { id: task.id, title: task.title }
+    editingRef.current = next
+    draftRef.current = task.title
+    setEditing(next)
     setDraft(task.title)
   }
 
   function cancelEdit() {
-    editEpoch.current += 1
+    editSession.current += 1
+    editingRef.current = null
+    draftRef.current = ''
     setEditing(null)
     setDraft('')
+    setError((current) => (current === 'Escribe un título antes de guardar.' ? null : current))
+  }
+
+  function endSave(taskId: number) {
+    savingIds.current.delete(taskId)
+    setPendingSaveId((current) => (current === taskId ? null : current))
+  }
+
+  function saveWasCancelled(sessionAtSend: number) {
+    return editSession.current !== sessionAtSend && editingRef.current === null
   }
 
   function saveEdit(task: Task) {
-    const epoch = ++editEpoch.current
-    const titleToSave = draft
+    if (savingIds.current.has(task.id)) return
+    savingIds.current.add(task.id)
+    setPendingSaveId(task.id)
+    const sessionAtSend = editSession.current
+    const titleToSave = draftRef.current
     const errorsBefore = errorGen.current
     setError(null)
     return updateTaskTitle(task.id, titleToSave).then(
-      async () => {
-        if (epoch !== editEpoch.current) return
-        setEditing((current) => (current?.id === task.id ? null : current))
+      async (updated) => {
+        endSave(task.id)
+        if (saveWasCancelled(sessionAtSend)) return
+        setTasks((current) => current.map((item) => (item.id === updated.id ? updated : item)))
+        const stillThisTask = editingRef.current?.id === task.id && editSession.current === sessionAtSend
+        if (stillThisTask && draftRef.current === titleToSave) {
+          editingRef.current = null
+          draftRef.current = ''
+          setEditing(null)
+          setDraft('')
+        }
         await load(filterRef.current, errorsBefore)
       },
       (e: Error) => {
-        if (epoch !== editEpoch.current) return
+        endSave(task.id)
+        if (saveWasCancelled(sessionAtSend)) return
         if (errorGen.current !== errorsBefore) return
         errorGen.current += 1
         setError(e.message)
@@ -152,18 +199,18 @@ export default function App() {
                   event.preventDefault()
                   void saveEdit(task)
                 }}
-                onKeyDown={(event) => {
-                  if (event.key !== 'Escape') return
-                  event.preventDefault()
-                  cancelEdit()
-                }}
               >
                 <input
                   aria-label={`Título de ${editing.title}`}
                   value={draft}
-                  onChange={(event) => setDraft(event.target.value)}
+                  onChange={(event) => {
+                    draftRef.current = event.target.value
+                    setDraft(event.target.value)
+                  }}
                 />
-                <button type="submit">Guardar</button>
+                <button type="submit" disabled={pendingSaveId === task.id}>
+                  Guardar
+                </button>
                 <button type="button" onClick={cancelEdit}>
                   Cancelar
                 </button>

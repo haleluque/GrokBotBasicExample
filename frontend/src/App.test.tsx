@@ -753,9 +753,8 @@ describe('App', () => {
     expect(callsFor('POST')).toHaveLength(1)
   })
 
-  it('ignores an older title save that arrives after a newer one', async () => {
+  it('does not send a second PUT while a title save is in flight and keeps the newer draft', async () => {
     const user = userEvent.setup()
-    let stale = false
     let releaseFirst: () => void = () => {}
     let puts = 0
     let current: Task = { id: 1, title: 'Escribir tests', done: false, createdAt: '2026-12-17T00:00:00Z' }
@@ -763,15 +762,15 @@ describe('App', () => {
       'fetch',
       vi.fn((path: string, init?: RequestInit) => {
         const method = init?.method ?? 'GET'
-        if (method === 'GET') return jsonResponse([stale ? { ...current, title: 'Primero' } : current])
+        if (method === 'GET') return jsonResponse([current])
         if (method === 'PUT') {
           puts += 1
           const { title } = JSON.parse(init!.body as string) as { title: string }
           if (puts === 1) {
             return new Promise<Response>((resolve) => {
               releaseFirst = () => {
-                stale = true
-                resolve(new Response(JSON.stringify({ ...current, title }), { status: 200 }))
+                current = { ...current, title }
+                resolve(new Response(JSON.stringify(current), { status: 200 }))
               }
             })
           }
@@ -789,21 +788,28 @@ describe('App', () => {
     await user.clear(editor)
     await user.type(editor, 'Primero')
     await user.click(screen.getByRole('button', { name: 'Guardar' }))
-    await user.clear(editor)
-    await user.type(editor, 'Segundo')
-    await user.click(screen.getByRole('button', { name: 'Guardar' }))
 
-    expect(await screen.findByText('Segundo')).toBeInTheDocument()
-    expect(screen.queryByRole('textbox', { name: 'Título de Escribir tests' })).not.toBeInTheDocument()
+    expect(screen.getByRole('button', { name: 'Guardar' })).toBeDisabled()
+    await user.type(editor, ' y más')
+    await user.keyboard('{Enter}')
+    expect(puts).toBe(1)
 
     await act(async () => {
       releaseFirst()
     })
 
-    expect(screen.getByText('Segundo')).toBeInTheDocument()
-    expect(screen.queryByText('Primero')).not.toBeInTheDocument()
-    expect(screen.queryByRole('alert')).not.toBeInTheDocument()
+    expect(screen.getByRole('textbox', { name: 'Título de Escribir tests' })).toHaveValue('Primero y más')
+    expect(screen.getByRole('button', { name: 'Guardar' })).toBeEnabled()
+    expect(callsFor('PUT')).toHaveLength(1)
+
+    await user.click(screen.getByRole('button', { name: 'Guardar' }))
+
+    expect(await screen.findByText('Primero y más')).toBeInTheDocument()
     expect(screen.queryByRole('textbox', { name: 'Título de Escribir tests' })).not.toBeInTheDocument()
+    expect(callsFor('PUT')).toEqual([
+      ['/api/tasks/1', expect.objectContaining({ method: 'PUT', body: JSON.stringify({ title: 'Primero' }) })],
+      ['/api/tasks/1', expect.objectContaining({ method: 'PUT', body: JSON.stringify({ title: 'Primero y más' }) })],
+    ])
   })
 
   it('does not apply a title save that finishes after the user cancels', async () => {
@@ -882,22 +888,25 @@ describe('App', () => {
     await user.type(editor, 'Primero')
     await user.click(screen.getByRole('button', { name: 'Guardar' }))
 
-    expect(await screen.findByRole('button', { name: 'Editar Escribir tests' })).toBeInTheDocument()
-    await user.click(screen.getByRole('button', { name: 'Editar Escribir tests' }))
-    await user.type(screen.getByRole('textbox', { name: 'Título de Escribir tests' }), ' extra')
+    expect(await screen.findByRole('button', { name: 'Editar Primero' })).toBeInTheDocument()
+    expect(screen.queryByRole('button', { name: 'Editar Escribir tests' })).not.toBeInTheDocument()
+    await user.click(screen.getByRole('button', { name: 'Editar Primero' }))
+    const again = screen.getByRole('textbox', { name: 'Título de Primero' })
+    expect(again).toHaveValue('Primero')
+    await user.type(again, ' extra')
 
     await act(async () => {
       releaseReload(
-        new Response(JSON.stringify([{ id: 1, title: 'Primero', done: false, createdAt: '2026-12-17T00:00:00Z' }]), {
+        new Response(JSON.stringify([{ id: 1, title: 'Escribir tests', done: false, createdAt: '2026-12-17T00:00:00Z' }]), {
           status: 200,
         }),
       )
     })
 
-    expect(screen.getByRole('textbox', { name: 'Título de Escribir tests' })).toHaveValue('Escribir tests extra')
+    expect(screen.getByRole('textbox', { name: 'Título de Primero' })).toHaveValue('Primero extra')
     expect(screen.getByRole('button', { name: 'Guardar' })).toBeInTheDocument()
     expect(screen.getByRole('button', { name: 'Cancelar' })).toBeInTheDocument()
-    expect(screen.queryByText('Primero')).not.toBeInTheDocument()
+    expect(screen.queryByText('Escribir tests')).not.toBeInTheDocument()
   })
 
   it('reloads the active filter when a title save finishes after the filter changed', async () => {
@@ -988,6 +997,204 @@ describe('App', () => {
 
     expect(await screen.findByText('Nuevo')).toBeInTheDocument()
     expect(screen.getByRole('alert')).toHaveTextContent('POST /api/tasks failed: 500')
+    expect(screen.queryByRole('textbox', { name: 'Título de Escribir tests' })).not.toBeInTheDocument()
+  })
+
+  it('shows the saved title before the list reload finishes', async () => {
+    const user = userEvent.setup()
+    let releaseReload: (response: Response) => void = () => {}
+    let gets = 0
+    vi.stubGlobal(
+      'fetch',
+      vi.fn((path: string, init?: RequestInit) => {
+        const method = init?.method ?? 'GET'
+        if (method === 'GET') {
+          gets += 1
+          if (gets === 2) {
+            return new Promise<Response>((resolve) => {
+              releaseReload = resolve
+            })
+          }
+          return jsonResponse([{ id: 1, title: 'Escribir tests', done: false, createdAt: '2026-12-17T00:00:00Z' }])
+        }
+        if (method === 'PUT') {
+          return jsonResponse({ id: 1, title: 'Primero', done: false, createdAt: '2026-12-17T00:00:00Z' })
+        }
+        throw new Error(`${method} ${path}`)
+      }),
+    )
+
+    render(<App />)
+    await screen.findByText('Escribir tests')
+    await user.click(screen.getByRole('button', { name: 'Editar Escribir tests' }))
+    const editor = screen.getByRole('textbox', { name: 'Título de Escribir tests' })
+    await user.clear(editor)
+    await user.type(editor, 'Primero')
+    await user.click(screen.getByRole('button', { name: 'Guardar' }))
+
+    expect(await screen.findByRole('button', { name: 'Editar Primero' })).toBeInTheDocument()
+    expect(screen.getByRole('checkbox', { name: 'Primero' })).not.toBeChecked()
+    expect(gets).toBe(2)
+
+    await act(async () => {
+      releaseReload(new Response('nope', { status: 500 }))
+    })
+
+    expect(screen.getByRole('button', { name: 'Editar Primero' })).toBeInTheDocument()
+    expect(screen.queryByRole('button', { name: 'Editar Escribir tests' })).not.toBeInTheDocument()
+    expect(screen.getByRole('alert')).toHaveTextContent('GET /api/tasks failed: 500')
+  })
+
+  it('keeps another row in edit mode when a pending save finishes', async () => {
+    const user = userEvent.setup()
+    let releasePut: () => void = () => {}
+    const stored: Task[] = [
+      { id: 1, title: 'Escribir tests', done: false, createdAt: '2026-12-17T00:00:00Z' },
+      { id: 2, title: 'Segunda', done: false, createdAt: '2026-12-17T00:00:02Z' },
+    ]
+    vi.stubGlobal(
+      'fetch',
+      vi.fn((path: string, init?: RequestInit) => {
+        const method = init?.method ?? 'GET'
+        if (method === 'GET') return jsonResponse(stored)
+        if (method === 'PUT') {
+          return new Promise<Response>((resolve) => {
+            releasePut = () => {
+              const { title } = JSON.parse(init!.body as string) as { title: string }
+              stored[0] = { ...stored[0], title }
+              resolve(new Response(JSON.stringify(stored[0]), { status: 200 }))
+            }
+          })
+        }
+        throw new Error(`${method} ${path}`)
+      }),
+    )
+
+    render(<App />)
+    await screen.findByText('Segunda')
+    await user.click(screen.getByRole('button', { name: 'Editar Escribir tests' }))
+    const editor = screen.getByRole('textbox', { name: 'Título de Escribir tests' })
+    await user.clear(editor)
+    await user.type(editor, 'Renombrada')
+    await user.click(screen.getByRole('button', { name: 'Guardar' }))
+    await user.click(screen.getByRole('button', { name: 'Editar Segunda' }))
+
+    expect(screen.getByRole('textbox', { name: 'Título de Segunda' })).toHaveValue('Segunda')
+
+    await act(async () => {
+      releasePut()
+    })
+
+    expect(await screen.findByText('Renombrada')).toBeInTheDocument()
+    expect(screen.getByRole('textbox', { name: 'Título de Segunda' })).toHaveValue('Segunda')
+    expect(screen.getByRole('button', { name: 'Guardar' })).toBeEnabled()
+    expect(screen.queryByRole('alert')).not.toBeInTheDocument()
+  })
+
+  it('shows a pending save error after the editor moves to another row', async () => {
+    const user = userEvent.setup()
+    let releasePut: () => void = () => {}
+    tasks.push({ id: 2, title: 'Segunda', done: false, createdAt: '2026-12-17T00:00:02Z' })
+    vi.stubGlobal(
+      'fetch',
+      vi.fn((path: string, init?: RequestInit) => {
+        const method = init?.method ?? 'GET'
+        if (method === 'GET') return jsonResponse(tasks)
+        if (method === 'PUT') {
+          return new Promise<Response>((resolve) => {
+            releasePut = () => resolve(new Response('missing', { status: 404 }))
+          })
+        }
+        throw new Error(`${method} ${path}`)
+      }),
+    )
+
+    render(<App />)
+    await screen.findByText('Segunda')
+    await user.click(screen.getByRole('button', { name: 'Editar Escribir tests' }))
+    await user.click(screen.getByRole('button', { name: 'Guardar' }))
+    await user.click(screen.getByRole('button', { name: 'Editar Segunda' }))
+
+    await act(async () => {
+      releasePut()
+    })
+
+    expect(await screen.findByRole('alert')).toHaveTextContent('PUT /api/tasks/1 failed: 404')
+    expect(screen.getByRole('textbox', { name: 'Título de Segunda' })).toHaveValue('Segunda')
+    expect(screen.getByText('Escribir tests')).toBeInTheDocument()
+  })
+
+  it('cancels with Escape when the title field is not focused', async () => {
+    const user = userEvent.setup()
+    render(<App />)
+    await screen.findByText('Escribir tests')
+    await user.click(screen.getByRole('button', { name: 'Editar Escribir tests' }))
+
+    const editor = screen.getByRole('textbox', { name: 'Título de Escribir tests' })
+    expect(editor).not.toHaveFocus()
+    await user.keyboard('{Escape}')
+
+    expect(screen.queryByRole('textbox', { name: 'Título de Escribir tests' })).not.toBeInTheDocument()
+    expect(screen.getByText('Escribir tests')).toBeInTheDocument()
+    expect(screen.getByRole('button', { name: 'Editar Escribir tests' })).toBeInTheDocument()
+    expect(callsFor('PUT')).toHaveLength(0)
+  })
+
+  it('clears the blank-title alert when the edit is cancelled', async () => {
+    const user = userEvent.setup()
+    render(<App />)
+    await screen.findByText('Escribir tests')
+    await user.click(screen.getByRole('button', { name: 'Editar Escribir tests' }))
+    const editor = screen.getByRole('textbox', { name: 'Título de Escribir tests' })
+    await user.clear(editor)
+    await user.type(editor, '   ')
+    await user.click(screen.getByRole('button', { name: 'Guardar' }))
+
+    expect(await screen.findByRole('alert')).toHaveTextContent(/^Escribe un título antes de guardar\.$/)
+    await user.click(screen.getByRole('button', { name: 'Cancelar' }))
+
+    expect(screen.queryByRole('alert')).not.toBeInTheDocument()
+    expect(screen.queryByRole('textbox', { name: 'Título de Escribir tests' })).not.toBeInTheDocument()
+    expect(screen.getByText('Escribir tests')).toBeInTheDocument()
+  })
+
+  it('clears the blank-title alert when Escape cancels the edit', async () => {
+    const user = userEvent.setup()
+    render(<App />)
+    await screen.findByText('Escribir tests')
+    await user.click(screen.getByRole('button', { name: 'Editar Escribir tests' }))
+    const editor = screen.getByRole('textbox', { name: 'Título de Escribir tests' })
+    await user.clear(editor)
+    await user.click(screen.getByRole('button', { name: 'Guardar' }))
+    expect(await screen.findByRole('alert')).toHaveTextContent(/^Escribe un título antes de guardar\.$/)
+
+    await user.keyboard('{Escape}')
+
+    expect(screen.queryByRole('alert')).not.toBeInTheDocument()
+    expect(screen.getByRole('button', { name: 'Editar Escribir tests' })).toBeInTheDocument()
+  })
+
+  it('keeps a non-validation save error when the editor is cancelled', async () => {
+    const user = userEvent.setup()
+    vi.stubGlobal(
+      'fetch',
+      vi.fn((path: string, init?: RequestInit) => {
+        const method = init?.method ?? 'GET'
+        if (method === 'GET') return jsonResponse(tasks)
+        if (method === 'PUT') return jsonResponse({}, 500)
+        throw new Error(`${method} ${path}`)
+      }),
+    )
+    render(<App />)
+    await screen.findByText('Escribir tests')
+    await user.click(screen.getByRole('button', { name: 'Editar Escribir tests' }))
+    await user.click(screen.getByRole('button', { name: 'Guardar' }))
+
+    expect(await screen.findByRole('alert')).toHaveTextContent('PUT /api/tasks/1 failed: 500')
+    await user.click(screen.getByRole('button', { name: 'Cancelar' }))
+
+    expect(screen.getByRole('alert')).toHaveTextContent('PUT /api/tasks/1 failed: 500')
+    expect(screen.getByText('Escribir tests')).toBeInTheDocument()
     expect(screen.queryByRole('textbox', { name: 'Título de Escribir tests' })).not.toBeInTheDocument()
   })
 })
