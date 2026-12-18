@@ -1197,4 +1197,215 @@ describe('App', () => {
     expect(screen.getByText('Escribir tests')).toBeInTheDocument()
     expect(screen.queryByRole('textbox', { name: 'Título de Escribir tests' })).not.toBeInTheDocument()
   })
+
+  it('ignores a cancelled title save that finishes after another row is opened', async () => {
+    const user = userEvent.setup()
+    let releasePut: (response: Response) => void = () => {}
+    tasks.push({ id: 2, title: 'Segunda', done: false, createdAt: '2026-12-17T00:00:02Z' })
+    vi.stubGlobal(
+      'fetch',
+      vi.fn((path: string, init?: RequestInit) => {
+        const method = init?.method ?? 'GET'
+        if (method === 'GET') return jsonResponse(tasks)
+        if (method === 'PUT') {
+          return new Promise<Response>((resolve) => {
+            releasePut = resolve
+          })
+        }
+        throw new Error(`${method} ${path}`)
+      }),
+    )
+
+    render(<App />)
+    await screen.findByText('Segunda')
+    await user.click(screen.getByRole('button', { name: 'Editar Escribir tests' }))
+    const editor = screen.getByRole('textbox', { name: 'Título de Escribir tests' })
+    await user.clear(editor)
+    await user.type(editor, 'Nuevo')
+    await user.click(screen.getByRole('button', { name: 'Guardar' }))
+    await user.click(screen.getByRole('button', { name: 'Cancelar' }))
+    await user.click(screen.getByRole('button', { name: 'Editar Segunda' }))
+
+    await act(async () => {
+      releasePut(new Response(JSON.stringify({ id: 1, title: 'Nuevo', done: false, createdAt: '2026-12-17T00:00:00Z' }), { status: 200 }))
+    })
+
+    expect(screen.getByText('Escribir tests')).toBeInTheDocument()
+    expect(screen.queryByText('Nuevo')).not.toBeInTheDocument()
+    expect(screen.getByRole('textbox', { name: 'Título de Segunda' })).toHaveValue('Segunda')
+    expect(screen.queryByRole('alert')).not.toBeInTheDocument()
+  })
+
+  it('hides a cancelled title save error after another row is opened', async () => {
+    const user = userEvent.setup()
+    let releasePut: (response: Response) => void = () => {}
+    tasks.push({ id: 2, title: 'Segunda', done: false, createdAt: '2026-12-17T00:00:02Z' })
+    vi.stubGlobal(
+      'fetch',
+      vi.fn((path: string, init?: RequestInit) => {
+        const method = init?.method ?? 'GET'
+        if (method === 'GET') return jsonResponse(tasks)
+        if (method === 'PUT') {
+          return new Promise<Response>((resolve) => {
+            releasePut = resolve
+          })
+        }
+        throw new Error(`${method} ${path}`)
+      }),
+    )
+
+    render(<App />)
+    await screen.findByText('Segunda')
+    await user.click(screen.getByRole('button', { name: 'Editar Escribir tests' }))
+    await user.click(screen.getByRole('button', { name: 'Guardar' }))
+    await user.click(screen.getByRole('button', { name: 'Cancelar' }))
+    await user.click(screen.getByRole('button', { name: 'Editar Segunda' }))
+
+    await act(async () => {
+      releasePut(new Response('missing', { status: 404 }))
+    })
+
+    expect(screen.queryByRole('alert')).not.toBeInTheDocument()
+    expect(screen.getByText('Escribir tests')).toBeInTheDocument()
+    expect(screen.getByRole('textbox', { name: 'Título de Segunda' })).toHaveValue('Segunda')
+  })
+
+  it('keeps a newer completion when a late title save returns the previous done', async () => {
+    const user = userEvent.setup()
+    let releasePut: () => void = () => {}
+    let releaseReload: (response: Response) => void = () => {}
+    let gets = 0
+    const stored: Task[] = [
+      { id: 1, title: 'Escribir tests', done: false, createdAt: '2026-12-17T00:00:00Z' },
+      { id: 2, title: 'Segunda', done: false, createdAt: '2026-12-17T00:00:02Z' },
+    ]
+    vi.stubGlobal(
+      'fetch',
+      vi.fn((path: string, init?: RequestInit) => {
+        const method = init?.method ?? 'GET'
+        if (method === 'GET') {
+          gets += 1
+          if (gets === 3) {
+            return new Promise<Response>((resolve) => {
+              releaseReload = resolve
+            })
+          }
+          return jsonResponse(stored.map((task) => ({ ...task })))
+        }
+        if (method === 'PATCH') {
+          stored[0] = { ...stored[0], done: true }
+          return jsonResponse(stored[0])
+        }
+        if (method === 'PUT') {
+          return new Promise<Response>((resolve) => {
+            releasePut = () => {
+              const { title } = JSON.parse(init!.body as string) as { title: string }
+              resolve(
+                new Response(
+                  JSON.stringify({ id: 1, title: title.trim(), done: false, createdAt: '2026-12-17T00:00:00Z' }),
+                  { status: 200 },
+                ),
+              )
+            }
+          })
+        }
+        throw new Error(`${method} ${path}`)
+      }),
+    )
+
+    render(<App />)
+    await screen.findByText('Segunda')
+    await user.click(screen.getByRole('button', { name: 'Editar Escribir tests' }))
+    const editor = screen.getByRole('textbox', { name: 'Título de Escribir tests' })
+    await user.clear(editor)
+    await user.type(editor, 'Renombrada')
+    await user.click(screen.getByRole('button', { name: 'Guardar' }))
+    await user.click(screen.getByRole('button', { name: 'Editar Segunda' }))
+    await user.click(screen.getByRole('checkbox', { name: 'Escribir tests' }))
+
+    expect(await screen.findByRole('checkbox', { name: 'Escribir tests' })).toBeChecked()
+
+    await act(async () => {
+      releasePut()
+    })
+
+    expect(screen.getByRole('checkbox', { name: 'Renombrada' })).toBeChecked()
+    expect(screen.getByRole('textbox', { name: 'Título de Segunda' })).toHaveValue('Segunda')
+
+    await act(async () => {
+      releaseReload(
+        new Response(
+          JSON.stringify([
+            { id: 1, title: 'Renombrada', done: false, createdAt: '2026-12-17T00:00:00Z' },
+            { id: 2, title: 'Segunda', done: false, createdAt: '2026-12-17T00:00:02Z' },
+          ]),
+          { status: 200 },
+        ),
+      )
+    })
+
+    expect(screen.getByRole('checkbox', { name: 'Renombrada' })).toBeChecked()
+    expect(screen.getByRole('textbox', { name: 'Título de Segunda' })).toHaveValue('Segunda')
+    expect(screen.queryByRole('alert')).not.toBeInTheDocument()
+  })
+
+  it('keeps Guardar disabled when reopening a row whose save is still in flight', async () => {
+    const user = userEvent.setup()
+    let releasePut: () => void = () => {}
+    let puts = 0
+    let current: Task = { id: 1, title: 'Escribir tests', done: false, createdAt: '2026-12-17T00:00:00Z' }
+    const second: Task = { id: 2, title: 'Segunda', done: false, createdAt: '2026-12-17T00:00:02Z' }
+    vi.stubGlobal(
+      'fetch',
+      vi.fn((path: string, init?: RequestInit) => {
+        const method = init?.method ?? 'GET'
+        if (method === 'GET') return jsonResponse([current, second])
+        if (method === 'PUT') {
+          puts += 1
+          const { title } = JSON.parse(init!.body as string) as { title: string }
+          if (puts === 1) {
+            return new Promise<Response>((resolve) => {
+              releasePut = () => {
+                current = { ...current, title }
+                resolve(new Response(JSON.stringify(current), { status: 200 }))
+              }
+            })
+          }
+          current = { ...current, title }
+          return jsonResponse(current)
+        }
+        throw new Error(`${method} ${path}`)
+      }),
+    )
+
+    render(<App />)
+    await screen.findByText('Segunda')
+    await user.click(screen.getByRole('button', { name: 'Editar Escribir tests' }))
+    const editor = screen.getByRole('textbox', { name: 'Título de Escribir tests' })
+    await user.clear(editor)
+    await user.type(editor, 'Primero')
+    await user.click(screen.getByRole('button', { name: 'Guardar' }))
+    await user.click(screen.getByRole('button', { name: 'Editar Segunda' }))
+    await user.click(screen.getByRole('button', { name: 'Editar Escribir tests' }))
+
+    const reopened = screen.getByRole('textbox', { name: 'Título de Escribir tests' })
+    expect(screen.getByRole('button', { name: 'Guardar' })).toBeDisabled()
+    await user.type(reopened, ' y más')
+    await user.keyboard('{Enter}')
+    expect(puts).toBe(1)
+
+    await act(async () => {
+      releasePut()
+    })
+
+    expect(screen.getByRole('textbox', { name: 'Título de Escribir tests' })).toHaveValue('Escribir tests y más')
+    expect(screen.getByRole('button', { name: 'Guardar' })).toBeEnabled()
+    await user.click(screen.getByRole('button', { name: 'Guardar' }))
+
+    expect(await screen.findByText('Escribir tests y más')).toBeInTheDocument()
+    expect(puts).toBe(2)
+    expect(callsFor('PUT')[1]?.[1]).toEqual(
+      expect.objectContaining({ method: 'PUT', body: JSON.stringify({ title: 'Escribir tests y más' }) }),
+    )
+  })
 })

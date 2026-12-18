@@ -21,7 +21,7 @@ export default function App() {
   const [filter, setFilter] = useState<TaskFilter>('all')
   const [editing, setEditing] = useState<{ id: number; title: string } | null>(null)
   const [draft, setDraft] = useState('')
-  const [pendingSaveId, setPendingSaveId] = useState<number | null>(null)
+  const [pendingSaveIds, setPendingSaveIds] = useState<ReadonlySet<number>>(() => new Set())
   const filterRef = useRef(filter)
   const listGen = useRef(0)
   const errorGen = useRef(0)
@@ -29,7 +29,9 @@ export default function App() {
   const editSession = useRef(0)
   const editingRef = useRef(editing)
   const draftRef = useRef(draft)
+  const tasksRef = useRef(tasks)
   const savingIds = useRef(new Set<number>())
+  const cancelledSessions = useRef(new Set<number>())
   const cancelEditRef = useRef<() => void>(() => {})
 
   function newerRequestOpen(gen: number) {
@@ -39,13 +41,15 @@ export default function App() {
     return false
   }
 
-  function load(active: TaskFilter, sinceError?: number) {
+  function load(active: TaskFilter, sinceError?: number, reconcile?: (next: Task[]) => Task[]) {
     const gen = ++listGen.current
     const errorsBefore = sinceError ?? errorGen.current
     return listTasks(statusFor(active)).then(
       (next) => {
         if (active !== filterRef.current || newerRequestOpen(gen)) return
-        setTasks(next)
+        const applied = reconcile ? reconcile(next) : next
+        tasksRef.current = applied
+        setTasks(applied)
         if (gen === listGen.current && errorsBefore === errorGen.current) setError(null)
       },
       (e: Error) => {
@@ -63,6 +67,10 @@ export default function App() {
       listGen.current += 1
     }
   }, [filter])
+
+  useEffect(() => {
+    tasksRef.current = tasks
+  })
 
   useEffect(() => {
     cancelEditRef.current = cancelEdit
@@ -120,6 +128,7 @@ export default function App() {
   }
 
   function cancelEdit() {
+    cancelledSessions.current.add(editSession.current)
     editSession.current += 1
     editingRef.current = null
     draftRef.current = ''
@@ -130,26 +139,39 @@ export default function App() {
 
   function endSave(taskId: number) {
     savingIds.current.delete(taskId)
-    setPendingSaveId((current) => (current === taskId ? null : current))
+    setPendingSaveIds((current) => {
+      if (!current.has(taskId)) return current
+      const next = new Set(current)
+      next.delete(taskId)
+      return next
+    })
   }
 
   function saveWasCancelled(sessionAtSend: number) {
-    return editSession.current !== sessionAtSend && editingRef.current === null
+    return cancelledSessions.current.has(sessionAtSend)
   }
 
   function saveEdit(task: Task) {
     if (savingIds.current.has(task.id)) return
     savingIds.current.add(task.id)
-    setPendingSaveId(task.id)
+    setPendingSaveIds((current) => {
+      const next = new Set(current)
+      next.add(task.id)
+      return next
+    })
     const sessionAtSend = editSession.current
     const titleToSave = draftRef.current
+    const doneAtSend = task.done
     const errorsBefore = errorGen.current
     setError(null)
     return updateTaskTitle(task.id, titleToSave).then(
       async (updated) => {
         endSave(task.id)
         if (saveWasCancelled(sessionAtSend)) return
-        setTasks((current) => current.map((item) => (item.id === updated.id ? updated : item)))
+        const keptDone = tasksRef.current.find((item) => item.id === updated.id)?.done ?? doneAtSend
+        setTasks((current) =>
+          current.map((item) => (item.id === updated.id ? { ...updated, done: item.done } : item)),
+        )
         const stillThisTask = editingRef.current?.id === task.id && editSession.current === sessionAtSend
         if (stillThisTask && draftRef.current === titleToSave) {
           editingRef.current = null
@@ -157,7 +179,13 @@ export default function App() {
           setEditing(null)
           setDraft('')
         }
-        await load(filterRef.current, errorsBefore)
+        await load(filterRef.current, errorsBefore, (next) =>
+          next.map((item) =>
+            item.id === updated.id && item.done === doneAtSend && keptDone !== doneAtSend
+              ? { ...item, done: keptDone }
+              : item,
+          ),
+        )
       },
       (e: Error) => {
         endSave(task.id)
@@ -208,7 +236,7 @@ export default function App() {
                     setDraft(event.target.value)
                   }}
                 />
-                <button type="submit" disabled={pendingSaveId === task.id}>
+                <button type="submit" disabled={pendingSaveIds.has(task.id)}>
                   Guardar
                 </button>
                 <button type="button" onClick={cancelEdit}>
