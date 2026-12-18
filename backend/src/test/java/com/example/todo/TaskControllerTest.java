@@ -1,13 +1,20 @@
 package com.example.todo;
 
+import static org.junit.jupiter.api.Assertions.assertEquals;
 import static org.springframework.test.web.servlet.request.MockMvcRequestBuilders.delete;
 import static org.springframework.test.web.servlet.request.MockMvcRequestBuilders.get;
 import static org.springframework.test.web.servlet.request.MockMvcRequestBuilders.patch;
 import static org.springframework.test.web.servlet.request.MockMvcRequestBuilders.post;
+import static org.springframework.test.web.servlet.request.MockMvcRequestBuilders.put;
 import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.header;
 import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.jsonPath;
 import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.status;
 
+import com.fasterxml.jackson.databind.JsonNode;
+import com.fasterxml.jackson.databind.ObjectMapper;
+import com.jayway.jsonpath.JsonPath;
+import java.util.Set;
+import java.util.TreeSet;
 import org.junit.jupiter.api.Test;
 import org.springframework.beans.factory.annotation.Autowired;
 import org.springframework.boot.test.autoconfigure.web.servlet.AutoConfigureMockMvc;
@@ -15,11 +22,14 @@ import org.springframework.boot.test.context.SpringBootTest;
 import org.springframework.http.MediaType;
 import org.springframework.test.annotation.DirtiesContext;
 import org.springframework.test.web.servlet.MockMvc;
+import org.springframework.test.web.servlet.MvcResult;
 
 @SpringBootTest
 @AutoConfigureMockMvc
 @DirtiesContext(classMode = DirtiesContext.ClassMode.BEFORE_EACH_TEST_METHOD)
 class TaskControllerTest {
+
+    private static final ObjectMapper JSON = new ObjectMapper();
 
     @Autowired
     private MockMvc mvc;
@@ -246,5 +256,169 @@ class TaskControllerTest {
             .andExpect(header().string("X-Total-Count", "1"))
             .andExpect(jsonPath("$.length()").value(1))
             .andExpect(jsonPath("$[0].title").value("queda"));
+    }
+
+    @Test
+    void putTrimsTitleAndReturnsAllFields() throws Exception {
+        String createdAt = createAndReadCreatedAt("original");
+
+        mvc.perform(put("/api/tasks/1")
+                .contentType(MediaType.APPLICATION_JSON)
+                .content("{\"title\":\"  Nuevo título \\t\"}"))
+            .andExpect(status().isOk())
+            .andExpect(jsonPath("$.id").value(1))
+            .andExpect(jsonPath("$.title").value("Nuevo título"))
+            .andExpect(jsonPath("$.done").value(false))
+            .andExpect(jsonPath("$.createdAt").value(createdAt));
+    }
+
+    @Test
+    void putRejectsEmptyTitle() throws Exception {
+        assertPutRejectsTitleLikePost("{\"title\":\"\"}");
+    }
+
+    @Test
+    void putRejectsBlankTitle() throws Exception {
+        assertPutRejectsTitleLikePost("{\"title\":\"   \"}");
+    }
+
+    @Test
+    void putRejectsMissingTitle() throws Exception {
+        assertPutRejectsTitleLikePost("{}");
+    }
+
+    @Test
+    void putUnknownTaskIsNotFound() throws Exception {
+        mvc.perform(put("/api/tasks/99")
+                .contentType(MediaType.APPLICATION_JSON)
+                .content("{\"title\":\"no existe\"}"))
+            .andExpect(status().isNotFound());
+        mvc.perform(get("/api/tasks")).andExpect(jsonPath("$.length()").value(0));
+    }
+
+    @Test
+    void putPreservesDoneAndCreatedAt() throws Exception {
+        String openCreatedAt = createAndReadCreatedAt("abierta");
+        String doneCreatedAt = createAndReadCreatedAt("hecha");
+        markDone(2);
+
+        mvc.perform(put("/api/tasks/1")
+                .contentType(MediaType.APPLICATION_JSON)
+                .content("{\"title\":\"abierta editada\"}"))
+            .andExpect(status().isOk())
+            .andExpect(jsonPath("$.id").value(1))
+            .andExpect(jsonPath("$.title").value("abierta editada"))
+            .andExpect(jsonPath("$.done").value(false))
+            .andExpect(jsonPath("$.createdAt").value(openCreatedAt));
+
+        mvc.perform(put("/api/tasks/2")
+                .contentType(MediaType.APPLICATION_JSON)
+                .content("{\"title\":\"  hecha editada  \"}"))
+            .andExpect(status().isOk())
+            .andExpect(jsonPath("$.id").value(2))
+            .andExpect(jsonPath("$.title").value("hecha editada"))
+            .andExpect(jsonPath("$.done").value(true))
+            .andExpect(jsonPath("$.createdAt").value(doneCreatedAt));
+    }
+
+    @Test
+    void putSameTitleReturnsOk() throws Exception {
+        String createdAt = createAndReadCreatedAt("igual");
+
+        mvc.perform(put("/api/tasks/1")
+                .contentType(MediaType.APPLICATION_JSON)
+                .content("{\"title\":\"igual\"}"))
+            .andExpect(status().isOk())
+            .andExpect(jsonPath("$.id").value(1))
+            .andExpect(jsonPath("$.title").value("igual"))
+            .andExpect(jsonPath("$.done").value(false))
+            .andExpect(jsonPath("$.createdAt").value(createdAt));
+    }
+
+    @Test
+    void putAllowsDuplicateTitle() throws Exception {
+        createTask("compartido");
+        String createdAt = createAndReadCreatedAt("otro");
+
+        mvc.perform(put("/api/tasks/2")
+                .contentType(MediaType.APPLICATION_JSON)
+                .content("{\"title\":\"compartido\"}"))
+            .andExpect(status().isOk())
+            .andExpect(jsonPath("$.id").value(2))
+            .andExpect(jsonPath("$.title").value("compartido"))
+            .andExpect(jsonPath("$.done").value(false))
+            .andExpect(jsonPath("$.createdAt").value(createdAt));
+
+        mvc.perform(get("/api/tasks"))
+            .andExpect(status().isOk())
+            .andExpect(jsonPath("$.length()").value(2))
+            .andExpect(jsonPath("$[0].id").value(1))
+            .andExpect(jsonPath("$[0].title").value("compartido"))
+            .andExpect(jsonPath("$[1].id").value(2))
+            .andExpect(jsonPath("$[1].title").value("compartido"));
+    }
+
+    private String createAndReadCreatedAt(String title) throws Exception {
+        MvcResult created = mvc.perform(post("/api/tasks")
+                .contentType(MediaType.APPLICATION_JSON)
+                .content("{\"title\":\"" + title + "\"}"))
+            .andExpect(status().isCreated())
+            .andReturn();
+        return JsonPath.read(created.getResponse().getContentAsString(), "$.createdAt");
+    }
+
+    private void assertPutRejectsTitleLikePost(String body) throws Exception {
+        String createdAt = createAndReadCreatedAt("original");
+
+        MvcResult postError = mvc.perform(post("/api/tasks")
+                .contentType(MediaType.APPLICATION_JSON)
+                .content(body))
+            .andExpect(status().isBadRequest())
+            .andReturn();
+        MvcResult putError = mvc.perform(put("/api/tasks/1")
+                .contentType(MediaType.APPLICATION_JSON)
+                .content(body))
+            .andExpect(status().isBadRequest())
+            .andReturn();
+        assertSameTitleError(postError, putError);
+
+        mvc.perform(get("/api/tasks"))
+            .andExpect(status().isOk())
+            .andExpect(jsonPath("$.length()").value(1))
+            .andExpect(jsonPath("$[0].id").value(1))
+            .andExpect(jsonPath("$[0].title").value("original"))
+            .andExpect(jsonPath("$[0].done").value(false))
+            .andExpect(jsonPath("$[0].createdAt").value(createdAt));
+    }
+
+    private static void assertSameTitleError(MvcResult postError, MvcResult putError) throws Exception {
+        assertEquals(postError.getResponse().getStatus(), putError.getResponse().getStatus());
+        assertEquals(mediaType(postError), mediaType(putError));
+
+        String postBody = postError.getResponse().getContentAsString();
+        String putBody = putError.getResponse().getContentAsString();
+        JsonNode post = JSON.readTree(postBody);
+        JsonNode put = JSON.readTree(putBody);
+        assertEquals(fieldNames(post), fieldNames(put));
+        for (String name : fieldNames(post)) {
+            if (!name.equals("timestamp") && !name.equals("path") && !name.equals("instance")) {
+                assertEquals(post.get(name), put.get(name), name);
+            }
+        }
+    }
+
+    private static String mediaType(MvcResult result) {
+        String contentType = result.getResponse().getContentType();
+        if (contentType == null) {
+            return null;
+        }
+        int separator = contentType.indexOf(';');
+        return separator < 0 ? contentType : contentType.substring(0, separator);
+    }
+
+    private static Set<String> fieldNames(JsonNode node) {
+        Set<String> names = new TreeSet<>();
+        node.fieldNames().forEachRemaining(names::add);
+        return names;
     }
 }
