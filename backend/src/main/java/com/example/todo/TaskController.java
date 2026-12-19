@@ -84,6 +84,12 @@ public class TaskController {
         return ResponseEntity.of(service.setDone(id, request.done()));
     }
 
+    @DeleteMapping("/completed")
+    public ResponseEntity<Void> deleteCompleted() {
+        service.deleteCompleted();
+        return ResponseEntity.noContent().build();
+    }
+
     @DeleteMapping("/{id}")
     public ResponseEntity<Void> delete(@PathVariable long id) {
         return service.delete(id) ? ResponseEntity.noContent().build() : ResponseEntity.notFound().build();
