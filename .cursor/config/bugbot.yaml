@@ -1,0 +1,9 @@
+# Bugbot config. Read from the base branch of each PR, so changes only apply after they reach main.
+# Repo values win over the dashboard team settings. Every field is optional.
+version: 1
+
+triggers:
+  frequency: oncePerPr # one review per PR, not one per push
+
+review:
+  effort: low # cheaper runs; quality close to default
