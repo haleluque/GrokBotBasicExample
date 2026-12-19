@@ -40,7 +40,7 @@ Run doctor first whenever a drive behaves strangely.
 ## Drive
 
 ```
-node .cursor/skills/verify-todo/scripts/verify.mjs drive <list|add|toggle|delete|filter|edit|count>
+node .cursor/skills/verify-todo/scripts/verify.mjs drive <list|add|toggle|delete|filter|edit|count|clear>
 ```
 
 Each feature opens the page in headless Chromium and acts through accessible roles and names, the way a user would. Selectors used by the helper and by the feature files:
@@ -54,6 +54,7 @@ Each feature opens the page in headless Chromium and acts through accessible rol
 | A task row | listitem containing the title |
 | Done toggle | checkbox named with the task title |
 | Delete button | button `Borrar <title>` |
+| Clear completed | button `Borrar completadas` |
 | Edit button | button `Editar <title>` |
 | Title being edited | textbox `Título de <title>` |
 | Save title | button `Guardar` |

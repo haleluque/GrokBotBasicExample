@@ -81,6 +81,12 @@ describe('App', () => {
           tasks[index] = { ...tasks[index], done }
           return jsonResponse(tasks[index])
         }
+        if (method === 'DELETE' && url.pathname === '/api/tasks/completed') {
+          for (let index = tasks.length - 1; index >= 0; index -= 1) {
+            if (tasks[index].done) tasks.splice(index, 1)
+          }
+          return jsonResponse(null, 204)
+        }
         if (method === 'DELETE') {
           const id = Number(url.pathname.split('/').pop())
           const index = tasks.findIndex((task) => task.id === id)
@@ -1619,5 +1625,389 @@ describe('App', () => {
     expect(await screen.findByRole('alert')).toHaveTextContent(/^GET \/api\/tasks\?status=open&size=1 failed: 503$/)
     pendingStatus(1)
     expect(await screen.findByText('Revisar PR')).toBeInTheDocument()
+  })
+
+  it('shows Borrar completadas with an empty list and does not ask for confirmation', async () => {
+    const user = userEvent.setup()
+    const confirm = vi.spyOn(window, 'confirm')
+    tasks = []
+    render(<App />)
+
+    expect(await screen.findByRole('button', { name: 'Borrar completadas' })).toBeInTheDocument()
+    expect(screen.queryByRole('listitem')).not.toBeInTheDocument()
+    expect(await findPendingStatus(0)).toBeInTheDocument()
+
+    await user.click(screen.getByRole('button', { name: 'Borrar completadas' }))
+
+    await waitFor(() =>
+      expect(fetch).toHaveBeenCalledWith('/api/tasks/completed', expect.objectContaining({ method: 'DELETE' })),
+    )
+    expect(confirm).not.toHaveBeenCalled()
+    expect(screen.getByRole('button', { name: 'Borrar completadas' })).toBeInTheDocument()
+    expect(screen.queryByRole('alert')).not.toBeInTheDocument()
+    pendingStatus(0)
+    confirm.mockRestore()
+  })
+
+  it('keeps Borrar completadas visible when every task is still open', async () => {
+    render(<App />)
+    await screen.findByText('Escribir tests')
+
+    expect(screen.getByRole('button', { name: 'Borrar completadas' })).toBeInTheDocument()
+    expect(screen.getByRole('checkbox', { name: 'Escribir tests' })).not.toBeChecked()
+    expect(await findPendingStatus(1)).toBeInTheDocument()
+  })
+
+  it('clears completed tasks, keeps open ones, and reloads the active filter', async () => {
+    const user = userEvent.setup()
+    const confirm = vi.spyOn(window, 'confirm')
+    tasks.push({ id: 2, title: 'Hecho', done: true, createdAt: '2026-12-17T00:00:02Z' })
+    render(<App />)
+    await screen.findByText('Hecho')
+    expect(await findPendingStatus(1)).toBeInTheDocument()
+
+    expect(screen.getByRole('button', { name: 'Borrar completadas' })).toBeInTheDocument()
+    await user.click(screen.getByRole('button', { name: 'Borrar completadas' }))
+
+    await waitFor(() => expect(screen.queryByText('Hecho')).not.toBeInTheDocument())
+    expect(screen.getByText('Escribir tests')).toBeInTheDocument()
+    expect(screen.getByRole('button', { name: 'Todas', pressed: true })).toBeInTheDocument()
+    expect(screen.getByRole('button', { name: 'Borrar completadas' })).toBeInTheDocument()
+    expect(confirm).not.toHaveBeenCalled()
+    expect(fetch).toHaveBeenCalledWith('/api/tasks/completed', expect.objectContaining({ method: 'DELETE' }))
+    expect(callsFor('DELETE')).toEqual([['/api/tasks/completed', expect.objectContaining({ method: 'DELETE' })]])
+    expect(fetch).toHaveBeenCalledWith('/api/tasks', expect.anything())
+    expect(await findPendingStatus(1)).toBeInTheDocument()
+    confirm.mockRestore()
+  })
+
+  it('reloads Pendientes after clearing completed tasks', async () => {
+    const user = userEvent.setup()
+    tasks.push({ id: 2, title: 'Hecho', done: true, createdAt: '2026-12-17T00:00:02Z' })
+    render(<App />)
+    await screen.findByText('Hecho')
+    await user.click(screen.getByRole('button', { name: 'Pendientes' }))
+    await waitFor(() => expect(screen.queryByText('Hecho')).not.toBeInTheDocument())
+
+    await user.click(screen.getByRole('button', { name: 'Borrar completadas' }))
+
+    await waitFor(() =>
+      expect(fetch).toHaveBeenCalledWith('/api/tasks/completed', expect.objectContaining({ method: 'DELETE' })),
+    )
+    expect(await screen.findByText('Escribir tests')).toBeInTheDocument()
+    expect(screen.queryByText('Hecho')).not.toBeInTheDocument()
+    expect(screen.getByRole('button', { name: 'Pendientes', pressed: true })).toBeInTheDocument()
+    expect(fetch).toHaveBeenCalledWith('/api/tasks?status=open', expect.anything())
+    expect(await findPendingStatus(1)).toBeInTheDocument()
+  })
+
+  it('reloads Completadas after clearing completed tasks', async () => {
+    const user = userEvent.setup()
+    tasks.push({ id: 2, title: 'Hecho', done: true, createdAt: '2026-12-17T00:00:02Z' })
+    render(<App />)
+    await screen.findByText('Hecho')
+    await user.click(screen.getByRole('button', { name: 'Completadas' }))
+    await waitFor(() => expect(screen.queryByText('Escribir tests')).not.toBeInTheDocument())
+    expect(screen.getByText('Hecho')).toBeInTheDocument()
+
+    await user.click(screen.getByRole('button', { name: 'Borrar completadas' }))
+
+    await waitFor(() => expect(screen.queryByText('Hecho')).not.toBeInTheDocument())
+    expect(screen.queryByText('Escribir tests')).not.toBeInTheDocument()
+    expect(screen.getByRole('button', { name: 'Completadas', pressed: true })).toBeInTheDocument()
+    expect(screen.getByRole('button', { name: 'Borrar completadas' })).toBeInTheDocument()
+    expect(fetch).toHaveBeenCalledWith('/api/tasks/completed', expect.objectContaining({ method: 'DELETE' }))
+    expect(fetch).toHaveBeenCalledWith('/api/tasks?status=done', expect.anything())
+    expect(await findPendingStatus(1)).toBeInTheDocument()
+  })
+
+  it('shows the exact alert when clearing completed tasks fails', async () => {
+    const user = userEvent.setup()
+    vi.stubGlobal(
+      'fetch',
+      vi.fn((path: string, init?: RequestInit) => {
+        const method = init?.method ?? 'GET'
+        if (isOpenCountRequest(path, init)) return openCountResponse(tasks)
+        if (method === 'GET') return jsonResponse(tasks)
+        if (method === 'DELETE' && path === '/api/tasks/completed') return jsonResponse({}, 500)
+        throw new Error(`unexpected ${method} ${path}`)
+      }),
+    )
+    render(<App />)
+    await screen.findByText('Escribir tests')
+    expect(await findPendingStatus(1)).toBeInTheDocument()
+
+    await user.click(screen.getByRole('button', { name: 'Borrar completadas' }))
+
+    expect(await screen.findByRole('alert')).toHaveTextContent(/^DELETE \/api\/tasks\/completed failed: 500$/)
+    expect(screen.getByText('Escribir tests')).toBeInTheDocument()
+    expect(screen.getByRole('button', { name: 'Borrar completadas' })).toBeInTheDocument()
+    pendingStatus(1)
+  })
+
+  it('refreshes the open-task count after clearing completed tasks', async () => {
+    const user = userEvent.setup()
+    tasks.push({ id: 2, title: 'Hecho', done: true, createdAt: '2026-12-17T00:00:02Z' })
+    render(<App />)
+    await screen.findByText('Hecho')
+    expect(await findPendingStatus(1)).toBeInTheDocument()
+    const countCallsBefore = vi.mocked(fetch).mock.calls.filter((call) => call[0] === OPEN_COUNT_PATH).length
+
+    await user.click(screen.getByRole('button', { name: 'Borrar completadas' }))
+
+    await waitFor(() => expect(screen.queryByText('Hecho')).not.toBeInTheDocument())
+    expect(screen.getByText('Escribir tests')).toBeInTheDocument()
+    expect(await findPendingStatus(1)).toBeInTheDocument()
+    expect(vi.mocked(fetch).mock.calls.filter((call) => call[0] === OPEN_COUNT_PATH).length).toBeGreaterThan(
+      countCallsBefore,
+    )
+  })
+
+  it('keeps the previous open-task count when clearing completed tasks fails', async () => {
+    const user = userEvent.setup()
+    tasks.push({ id: 2, title: 'Hecho', done: true, createdAt: '2026-12-17T00:00:02Z' })
+    vi.stubGlobal(
+      'fetch',
+      vi.fn((path: string, init?: RequestInit) => {
+        const method = init?.method ?? 'GET'
+        if (isOpenCountRequest(path, init)) return openCountResponse(tasks)
+        if (method === 'GET' && path === '/api/tasks') return jsonResponse(tasks)
+        if (method === 'DELETE' && path === '/api/tasks/completed') return jsonResponse({}, 503)
+        throw new Error(`unexpected ${method} ${path}`)
+      }),
+    )
+    render(<App />)
+    await screen.findByText('Hecho')
+    expect(await findPendingStatus(1)).toBeInTheDocument()
+
+    await user.click(screen.getByRole('button', { name: 'Borrar completadas' }))
+
+    expect(await screen.findByRole('alert')).toHaveTextContent(/^DELETE \/api\/tasks\/completed failed: 503$/)
+    expect(screen.getByText('Hecho')).toBeInTheDocument()
+    expect(screen.getByText('Escribir tests')).toBeInTheDocument()
+    pendingStatus(1)
+  })
+
+  it('reloads the active filter when clearing completed tasks finishes after the filter changed', async () => {
+    const user = userEvent.setup()
+    let releaseClear: () => void = () => {}
+    const stored: Task[] = [
+      { id: 1, title: 'Escribir tests', done: false, createdAt: '2026-12-17T00:00:00Z' },
+      { id: 2, title: 'Hecho', done: true, createdAt: '2026-12-17T00:00:02Z' },
+    ]
+    vi.stubGlobal(
+      'fetch',
+      vi.fn((path: string, init?: RequestInit) => {
+        const method = init?.method ?? 'GET'
+        if (isOpenCountRequest(path, init)) return openCountResponse(stored)
+        if (method === 'GET' && path === '/api/tasks') return jsonResponse(stored.map((task) => ({ ...task })))
+        if (method === 'GET' && path === '/api/tasks?status=done') {
+          return jsonResponse(stored.filter((task) => task.done).map((task) => ({ ...task })))
+        }
+        if (method === 'GET' && path === '/api/tasks?status=open') {
+          return jsonResponse(stored.filter((task) => !task.done).map((task) => ({ ...task })))
+        }
+        if (method === 'DELETE' && path === '/api/tasks/completed') {
+          return new Promise<Response>((resolve) => {
+            releaseClear = () => {
+              for (let index = stored.length - 1; index >= 0; index -= 1) {
+                if (stored[index].done) stored.splice(index, 1)
+              }
+              resolve(new Response(null, { status: 204 }))
+            }
+          })
+        }
+        throw new Error(`${method} ${path}`)
+      }),
+    )
+
+    render(<App />)
+    await screen.findByText('Hecho')
+    await user.click(screen.getByRole('button', { name: 'Borrar completadas' }))
+    await user.click(screen.getByRole('button', { name: 'Completadas' }))
+
+    expect(await screen.findByText('Hecho')).toBeInTheDocument()
+    expect(screen.queryByText('Escribir tests')).not.toBeInTheDocument()
+
+    await act(async () => {
+      releaseClear()
+    })
+
+    await waitFor(() => expect(screen.queryByText('Hecho')).not.toBeInTheDocument())
+    expect(screen.queryByText('Escribir tests')).not.toBeInTheDocument()
+    expect(screen.getByRole('button', { name: 'Completadas', pressed: true })).toBeInTheDocument()
+    expect(fetch).toHaveBeenCalledWith('/api/tasks?status=done', expect.anything())
+    expect(await findPendingStatus(1)).toBeInTheDocument()
+  })
+
+  it('ignores a late clear reload after the user adds a task', async () => {
+    const user = userEvent.setup()
+    let releaseReload: (response: Response) => void = () => {}
+    let gets = 0
+    const stored: Task[] = [
+      { id: 1, title: 'Escribir tests', done: false, createdAt: '2026-12-17T00:00:00Z' },
+      { id: 2, title: 'Hecho', done: true, createdAt: '2026-12-17T00:00:02Z' },
+    ]
+    vi.stubGlobal(
+      'fetch',
+      vi.fn((path: string, init?: RequestInit) => {
+        const method = init?.method ?? 'GET'
+        if (isOpenCountRequest(path, init)) return openCountResponse(stored)
+        if (method === 'GET' && path === '/api/tasks') {
+          gets += 1
+          if (gets === 2) {
+            return new Promise<Response>((resolve) => {
+              releaseReload = resolve
+            })
+          }
+          return jsonResponse(stored.map((task) => ({ ...task })))
+        }
+        if (method === 'DELETE' && path === '/api/tasks/completed') {
+          for (let index = stored.length - 1; index >= 0; index -= 1) {
+            if (stored[index].done) stored.splice(index, 1)
+          }
+          return jsonResponse(null, 204)
+        }
+        if (method === 'POST') {
+          const { title } = JSON.parse(init!.body as string)
+          const created = { id: 3, title, done: false, createdAt: '2026-12-17T00:00:03Z' }
+          stored.push(created)
+          return jsonResponse(created, 201)
+        }
+        throw new Error(`${method} ${path}`)
+      }),
+    )
+
+    render(<App />)
+    await screen.findByText('Hecho')
+    await user.click(screen.getByRole('button', { name: 'Borrar completadas' }))
+    await waitFor(() => expect(gets).toBe(2))
+
+    await user.type(screen.getByLabelText('Nueva tarea'), 'Revisar PR')
+    await user.click(screen.getByRole('button', { name: 'Añadir' }))
+
+    expect(await screen.findByText('Revisar PR')).toBeInTheDocument()
+    expect(screen.getByText('Escribir tests')).toBeInTheDocument()
+    expect(screen.queryByText('Hecho')).not.toBeInTheDocument()
+
+    await act(async () => {
+      releaseReload(
+        new Response(JSON.stringify([{ id: 1, title: 'Escribir tests', done: false, createdAt: '2026-12-17T00:00:00Z' }]), {
+          status: 200,
+        }),
+      )
+    })
+
+    expect(screen.getByText('Revisar PR')).toBeInTheDocument()
+    expect(screen.getByText('Escribir tests')).toBeInTheDocument()
+    expect(screen.queryByText('Hecho')).not.toBeInTheDocument()
+    expect(await findPendingStatus(2)).toBeInTheDocument()
+  })
+
+  it('ignores a late clear reload that still lists a completed task', async () => {
+    const user = userEvent.setup()
+    let releaseReload: (response: Response) => void = () => {}
+    let gets = 0
+    const stored: Task[] = [
+      { id: 1, title: 'Escribir tests', done: false, createdAt: '2026-12-17T00:00:00Z' },
+      { id: 2, title: 'Hecho', done: true, createdAt: '2026-12-17T00:00:02Z' },
+    ]
+    vi.stubGlobal(
+      'fetch',
+      vi.fn((path: string, init?: RequestInit) => {
+        const method = init?.method ?? 'GET'
+        if (isOpenCountRequest(path, init)) return openCountResponse(stored)
+        if (method === 'GET' && path === '/api/tasks') {
+          gets += 1
+          if (gets === 2) {
+            return new Promise<Response>((resolve) => {
+              releaseReload = resolve
+            })
+          }
+          return jsonResponse(stored.map((task) => ({ ...task })))
+        }
+        if (method === 'GET' && path === '/api/tasks?status=open') {
+          return jsonResponse(stored.filter((task) => !task.done).map((task) => ({ ...task })))
+        }
+        if (method === 'DELETE' && path === '/api/tasks/completed') {
+          for (let index = stored.length - 1; index >= 0; index -= 1) {
+            if (stored[index].done) stored.splice(index, 1)
+          }
+          return jsonResponse(null, 204)
+        }
+        throw new Error(`${method} ${path}`)
+      }),
+    )
+
+    render(<App />)
+    await screen.findByText('Hecho')
+    await user.click(screen.getByRole('button', { name: 'Borrar completadas' }))
+    await waitFor(() => expect(gets).toBe(2))
+    await user.click(screen.getByRole('button', { name: 'Pendientes' }))
+
+    expect(await screen.findByText('Escribir tests')).toBeInTheDocument()
+    expect(screen.queryByText('Hecho')).not.toBeInTheDocument()
+
+    await act(async () => {
+      releaseReload(
+        new Response(
+          JSON.stringify([
+            { id: 1, title: 'Escribir tests', done: false, createdAt: '2026-12-17T00:00:00Z' },
+            { id: 2, title: 'Hecho', done: true, createdAt: '2026-12-17T00:00:02Z' },
+          ]),
+          { status: 200 },
+        ),
+      )
+    })
+
+    expect(screen.getByText('Escribir tests')).toBeInTheDocument()
+    expect(screen.queryByText('Hecho')).not.toBeInTheDocument()
+    expect(screen.getByRole('button', { name: 'Pendientes', pressed: true })).toBeInTheDocument()
+    expect(await findPendingStatus(1)).toBeInTheDocument()
+  })
+
+  it('keeps a later mutation error when a late clear finishes', async () => {
+    const user = userEvent.setup()
+    let releaseClear: () => void = () => {}
+    const stored: Task[] = [
+      { id: 1, title: 'Escribir tests', done: false, createdAt: '2026-12-17T00:00:00Z' },
+      { id: 2, title: 'Hecho', done: true, createdAt: '2026-12-17T00:00:02Z' },
+    ]
+    vi.stubGlobal(
+      'fetch',
+      vi.fn((path: string, init?: RequestInit) => {
+        const method = init?.method ?? 'GET'
+        if (isOpenCountRequest(path, init)) return openCountResponse(stored)
+        if (method === 'GET') return jsonResponse(stored.map((task) => ({ ...task })))
+        if (method === 'DELETE' && path === '/api/tasks/completed') {
+          return new Promise<Response>((resolve) => {
+            releaseClear = () => {
+              for (let index = stored.length - 1; index >= 0; index -= 1) {
+                if (stored[index].done) stored.splice(index, 1)
+              }
+              resolve(new Response(null, { status: 204 }))
+            }
+          })
+        }
+        if (method === 'POST') return jsonResponse({}, 500)
+        throw new Error(`${method} ${path}`)
+      }),
+    )
+
+    render(<App />)
+    await screen.findByText('Hecho')
+    await user.click(screen.getByRole('button', { name: 'Borrar completadas' }))
+    await user.type(screen.getByLabelText('Nueva tarea'), 'Otra')
+    await user.click(screen.getByRole('button', { name: 'Añadir' }))
+
+    expect(await screen.findByRole('alert')).toHaveTextContent('POST /api/tasks failed: 500')
+
+    await act(async () => {
+      releaseClear()
+    })
+
+    await waitFor(() => expect(screen.queryByText('Hecho')).not.toBeInTheDocument())
+    expect(screen.getByText('Escribir tests')).toBeInTheDocument()
+    expect(screen.getByRole('alert')).toHaveTextContent('POST /api/tasks failed: 500')
   })
 })
