@@ -90,7 +90,7 @@ jobs:
           node .cursor/skills/verify-todo/scripts/verify.mjs doctor
       - name: Drive every feature
         run: |
-          for feature in list add toggle delete filter edit; do
+          for feature in list add toggle delete filter edit count; do
             node .cursor/skills/verify-todo/scripts/verify.mjs drive "$feature"
           done
       - name: Stop the instance
