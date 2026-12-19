@@ -1,5 +1,5 @@
 import { useEffect, useRef, useState, type FormEvent } from 'react'
-import { createTask, deleteTask, listTasks, setTaskDone, updateTaskTitle, type Task } from './api'
+import { countOpenTasks, createTask, deleteTask, listTasks, setTaskDone, updateTaskTitle, type Task } from './api'
 
 type TaskFilter = 'all' | 'open' | 'done'
 
@@ -22,8 +22,11 @@ export default function App() {
   const [editing, setEditing] = useState<{ id: number; title: string } | null>(null)
   const [draft, setDraft] = useState('')
   const [pendingSaveIds, setPendingSaveIds] = useState<ReadonlySet<number>>(() => new Set())
+  const [pendingCount, setPendingCount] = useState<number | null>(null)
+  const [countError, setCountError] = useState<string | null>(null)
   const filterRef = useRef(filter)
   const listGen = useRef(0)
+  const countGen = useRef(0)
   const errorGen = useRef(0)
   const failedGens = useRef(new Set<number>())
   const editSession = useRef(0)
@@ -60,6 +63,21 @@ export default function App() {
     )
   }
 
+  function refreshCount() {
+    const gen = ++countGen.current
+    return countOpenTasks().then(
+      (next) => {
+        if (gen !== countGen.current) return
+        setPendingCount(next)
+        setCountError(null)
+      },
+      (e: Error) => {
+        if (gen !== countGen.current) return
+        setCountError(e.message)
+      },
+    )
+  }
+
   useEffect(() => {
     filterRef.current = filter
     void load(filter)
@@ -67,6 +85,13 @@ export default function App() {
       listGen.current += 1
     }
   }, [filter])
+
+  useEffect(() => {
+    void refreshCount()
+    return () => {
+      countGen.current += 1
+    }
+  }, [])
 
   useEffect(() => {
     tasksRef.current = tasks
@@ -102,20 +127,20 @@ export default function App() {
     return run(async () => {
       await createTask(title)
       setTitle('')
-      await load(filterRef.current)
+      await Promise.all([load(filterRef.current), refreshCount()])
     })
   }
 
   const toggle = (task: Task) =>
     run(async () => {
       await setTaskDone(task.id, !task.done)
-      await load(filterRef.current)
+      await Promise.all([load(filterRef.current), refreshCount()])
     })
 
   const remove = (task: Task) =>
     run(async () => {
       await deleteTask(task.id)
-      await load(filterRef.current)
+      await Promise.all([load(filterRef.current), refreshCount()])
     })
 
   function beginEdit(task: Task) {
@@ -167,7 +192,10 @@ export default function App() {
     return updateTaskTitle(task.id, titleToSave).then(
       async (updated) => {
         endSave(task.id)
-        if (saveWasCancelled(sessionAtSend)) return
+        if (saveWasCancelled(sessionAtSend)) {
+          void refreshCount()
+          return
+        }
         const keptDone = tasksRef.current.find((item) => item.id === updated.id)?.done ?? doneAtSend
         setTasks((current) =>
           current.map((item) => (item.id === updated.id ? { ...updated, done: item.done } : item)),
@@ -179,13 +207,16 @@ export default function App() {
           setEditing(null)
           setDraft('')
         }
-        await load(filterRef.current, errorsBefore, (next) =>
-          next.map((item) =>
-            item.id === updated.id && item.done === doneAtSend && keptDone !== doneAtSend
-              ? { ...item, done: keptDone }
-              : item,
+        await Promise.all([
+          load(filterRef.current, errorsBefore, (next) =>
+            next.map((item) =>
+              item.id === updated.id && item.done === doneAtSend && keptDone !== doneAtSend
+                ? { ...item, done: keptDone }
+                : item,
+            ),
           ),
-        )
+          refreshCount(),
+        ])
       },
       (e: Error) => {
         endSave(task.id)
@@ -209,7 +240,7 @@ export default function App() {
         />
         <button type="submit">Añadir</button>
       </form>
-      {error && <p role="alert">{error}</p>}
+      {(error ?? countError) && <p role="alert">{error ?? countError}</p>}
       <div className="filters" role="group" aria-label="Filtrar tareas">
         {FILTERS.map((item) => (
           <button key={item.id} type="button" aria-pressed={filter === item.id} onClick={() => setFilter(item.id)}>
@@ -217,6 +248,7 @@ export default function App() {
           </button>
         ))}
       </div>
+      {pendingCount !== null && <p role="status">{`${pendingCount} por hacer`}</p>}
       <ul>
         {tasks.map((task) => (
           <li key={task.id}>
