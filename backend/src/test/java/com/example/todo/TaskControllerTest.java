@@ -333,6 +333,46 @@ class TaskControllerTest {
     }
 
     @Test
+    void listOpenPageReportsTotalOpenCount() throws Exception {
+        createTask("abierta 1");
+        createTask("hecha 1");
+        createTask("abierta 2");
+        createTask("hecha 2");
+        createTask("abierta 3");
+        markDone(2);
+        markDone(4);
+
+        mvc.perform(get("/api/tasks").param("status", "open").param("size", "1"))
+            .andExpect(status().isOk())
+            .andExpect(header().string("X-Total-Count", "3"))
+            .andExpect(jsonPath("$.length()").value(1));
+    }
+
+    @Test
+    void deleteCompletedClearsDoneCountAndKeepsOpenCount() throws Exception {
+        createTask("abierta 1");
+        createTask("hecha 1");
+        createTask("abierta 2");
+        createTask("hecha 2");
+        createTask("abierta 3");
+        markDone(2);
+        markDone(4);
+
+        mvc.perform(delete("/api/tasks/completed")).andExpect(status().isNoContent());
+
+        mvc.perform(get("/api/tasks").param("status", "done"))
+            .andExpect(status().isOk())
+            .andExpect(header().string("X-Total-Count", "0"))
+            .andExpect(jsonPath("$.length()").value(0))
+            .andExpect(content().json("[]"));
+
+        mvc.perform(get("/api/tasks").param("status", "open").param("size", "1"))
+            .andExpect(status().isOk())
+            .andExpect(jsonPath("$.length()").value(1))
+            .andExpect(header().string("X-Total-Count", "3"));
+    }
+
+    @Test
     void listPagePastEndReturnsEmptyPage() throws Exception {
         createTask("solo");
 
