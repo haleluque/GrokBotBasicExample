@@ -1,5 +1,5 @@
 import { useEffect, useRef, useState, type FormEvent } from 'react'
-import { createTask, deleteTask, listTasks, setTaskDone, type Task } from './api'
+import { createTask, deleteTask, listTasks, setTaskDone, updateTaskTitle, type Task } from './api'
 
 type TaskFilter = 'all' | 'open' | 'done'
 
@@ -19,10 +19,20 @@ export default function App() {
   const [title, setTitle] = useState('')
   const [error, setError] = useState<string | null>(null)
   const [filter, setFilter] = useState<TaskFilter>('all')
+  const [editing, setEditing] = useState<{ id: number; title: string } | null>(null)
+  const [draft, setDraft] = useState('')
+  const [pendingSaveIds, setPendingSaveIds] = useState<ReadonlySet<number>>(() => new Set())
   const filterRef = useRef(filter)
   const listGen = useRef(0)
   const errorGen = useRef(0)
   const failedGens = useRef(new Set<number>())
+  const editSession = useRef(0)
+  const editingRef = useRef(editing)
+  const draftRef = useRef(draft)
+  const tasksRef = useRef(tasks)
+  const savingIds = useRef(new Set<number>())
+  const cancelledSessions = useRef(new Set<number>())
+  const cancelEditRef = useRef<() => void>(() => {})
 
   function newerRequestOpen(gen: number) {
     for (let next = gen + 1; next <= listGen.current; next += 1) {
@@ -31,13 +41,15 @@ export default function App() {
     return false
   }
 
-  function load(active: TaskFilter) {
+  function load(active: TaskFilter, sinceError?: number, reconcile?: (next: Task[]) => Task[]) {
     const gen = ++listGen.current
-    const errorsBefore = errorGen.current
+    const errorsBefore = sinceError ?? errorGen.current
     return listTasks(statusFor(active)).then(
       (next) => {
         if (active !== filterRef.current || newerRequestOpen(gen)) return
-        setTasks(next)
+        const applied = reconcile ? reconcile(next) : next
+        tasksRef.current = applied
+        setTasks(applied)
         if (gen === listGen.current && errorsBefore === errorGen.current) setError(null)
       },
       (e: Error) => {
@@ -55,6 +67,25 @@ export default function App() {
       listGen.current += 1
     }
   }, [filter])
+
+  useEffect(() => {
+    tasksRef.current = tasks
+  })
+
+  useEffect(() => {
+    cancelEditRef.current = cancelEdit
+  })
+
+  useEffect(() => {
+    if (editing === null) return
+    const onKeyDown = (event: KeyboardEvent) => {
+      if (event.key !== 'Escape') return
+      event.preventDefault()
+      cancelEditRef.current()
+    }
+    document.addEventListener('keydown', onKeyDown)
+    return () => document.removeEventListener('keydown', onKeyDown)
+  }, [editing])
 
   async function run(action: () => Promise<void>) {
     try {
@@ -87,6 +118,85 @@ export default function App() {
       await load(filterRef.current)
     })
 
+  function beginEdit(task: Task) {
+    editSession.current += 1
+    const next = { id: task.id, title: task.title }
+    editingRef.current = next
+    draftRef.current = task.title
+    setEditing(next)
+    setDraft(task.title)
+  }
+
+  function cancelEdit() {
+    cancelledSessions.current.add(editSession.current)
+    editSession.current += 1
+    editingRef.current = null
+    draftRef.current = ''
+    setEditing(null)
+    setDraft('')
+    setError((current) => (current === 'Escribe un título antes de guardar.' ? null : current))
+  }
+
+  function endSave(taskId: number) {
+    savingIds.current.delete(taskId)
+    setPendingSaveIds((current) => {
+      if (!current.has(taskId)) return current
+      const next = new Set(current)
+      next.delete(taskId)
+      return next
+    })
+  }
+
+  function saveWasCancelled(sessionAtSend: number) {
+    return cancelledSessions.current.has(sessionAtSend)
+  }
+
+  function saveEdit(task: Task) {
+    if (savingIds.current.has(task.id)) return
+    savingIds.current.add(task.id)
+    setPendingSaveIds((current) => {
+      const next = new Set(current)
+      next.add(task.id)
+      return next
+    })
+    const sessionAtSend = editSession.current
+    const titleToSave = draftRef.current
+    const doneAtSend = task.done
+    const errorsBefore = errorGen.current
+    setError(null)
+    return updateTaskTitle(task.id, titleToSave).then(
+      async (updated) => {
+        endSave(task.id)
+        if (saveWasCancelled(sessionAtSend)) return
+        const keptDone = tasksRef.current.find((item) => item.id === updated.id)?.done ?? doneAtSend
+        setTasks((current) =>
+          current.map((item) => (item.id === updated.id ? { ...updated, done: item.done } : item)),
+        )
+        const stillThisTask = editingRef.current?.id === task.id && editSession.current === sessionAtSend
+        if (stillThisTask && draftRef.current === titleToSave) {
+          editingRef.current = null
+          draftRef.current = ''
+          setEditing(null)
+          setDraft('')
+        }
+        await load(filterRef.current, errorsBefore, (next) =>
+          next.map((item) =>
+            item.id === updated.id && item.done === doneAtSend && keptDone !== doneAtSend
+              ? { ...item, done: keptDone }
+              : item,
+          ),
+        )
+      },
+      (e: Error) => {
+        endSave(task.id)
+        if (saveWasCancelled(sessionAtSend)) return
+        if (errorGen.current !== errorsBefore) return
+        errorGen.current += 1
+        setError(e.message)
+      },
+    )
+  }
+
   return (
     <main>
       <h1>Tareas</h1>
@@ -110,13 +220,45 @@ export default function App() {
       <ul>
         {tasks.map((task) => (
           <li key={task.id}>
-            <label>
-              <input type="checkbox" checked={task.done} onChange={() => toggle(task)} />
-              <span className={task.done ? 'done' : undefined}>{task.title}</span>
-            </label>
-            <button onClick={() => remove(task)} aria-label={`Borrar ${task.title}`}>
-              Borrar
-            </button>
+            {editing?.id === task.id ? (
+              <form
+                className="edit-form"
+                onSubmit={(event) => {
+                  event.preventDefault()
+                  void saveEdit(task)
+                }}
+              >
+                <input
+                  aria-label={`Título de ${editing.title}`}
+                  value={draft}
+                  onChange={(event) => {
+                    draftRef.current = event.target.value
+                    setDraft(event.target.value)
+                  }}
+                />
+                <button type="submit" disabled={pendingSaveIds.has(task.id)}>
+                  Guardar
+                </button>
+                <button type="button" onClick={cancelEdit}>
+                  Cancelar
+                </button>
+              </form>
+            ) : (
+              <>
+                <label>
+                  <input type="checkbox" checked={task.done} onChange={() => toggle(task)} />
+                  <span className={task.done ? 'done' : undefined}>{task.title}</span>
+                </label>
+                <span className="row-actions">
+                  <button type="button" onClick={() => beginEdit(task)} aria-label={`Editar ${task.title}`}>
+                    Editar
+                  </button>
+                  <button onClick={() => remove(task)} aria-label={`Borrar ${task.title}`}>
+                    Borrar
+                  </button>
+                </span>
+              </>
+            )}
           </li>
         ))}
       </ul>

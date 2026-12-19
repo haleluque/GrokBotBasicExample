@@ -6,6 +6,11 @@ export interface Task {
 }
 
 const EMPTY_TITLE_MESSAGE = 'Escribe un título antes de añadir la tarea.'
+const EMPTY_EDIT_TITLE_MESSAGE = 'Escribe un título antes de guardar.'
+
+function isTaskItemPath(path: string) {
+  return /^\/api\/tasks\/[^/]+$/.test(path)
+}
 
 async function request<T>(path: string, init?: RequestInit): Promise<T> {
   const method = init?.method ?? 'GET'
@@ -16,6 +21,9 @@ async function request<T>(path: string, init?: RequestInit): Promise<T> {
   if (!response.ok) {
     if (response.status === 400 && method === 'POST' && path === '/api/tasks') {
       throw new Error(EMPTY_TITLE_MESSAGE)
+    }
+    if (response.status === 400 && method === 'PUT' && isTaskItemPath(path)) {
+      throw new Error(EMPTY_EDIT_TITLE_MESSAGE)
     }
     throw new Error(`${method} ${path} failed: ${response.status}`)
   }
@@ -30,6 +38,9 @@ export const createTask = (title: string) =>
 
 export const setTaskDone = (id: number, done: boolean) =>
   request<Task>(`/api/tasks/${id}`, { method: 'PATCH', body: JSON.stringify({ done }) })
+
+export const updateTaskTitle = (id: number, title: string) =>
+  request<Task>(`/api/tasks/${id}`, { method: 'PUT', body: JSON.stringify({ title }) })
 
 export const deleteTask = (id: number) =>
   request<void>(`/api/tasks/${id}`, { method: 'DELETE' })
