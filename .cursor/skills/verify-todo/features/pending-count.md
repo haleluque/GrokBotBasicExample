@@ -32,7 +32,7 @@ Preconditions:
 
 ## Gotchas
 
-- The status text is exactly `N por hacer`, including `0 por hacer`. Match the accessible name with `exact`.
+- The status text is exactly `N por hacer`, including `0 por hacer`. Read `role=status` and match that text.
 - `N` is the `X-Total-Count` header of `GET /api/tasks?status=open&size=1`, not the number of rows on the filtered page. One visible done row and `1 por hacer` can both be correct when a different task is still open; in this drive the remaining open task is hidden on `Completadas`, so the page shows the done row while the status stays `1 por hacer`.
 - Changing `Todas` / `Pendientes` / `Completadas` must not change the status.
 - `Todas` calls `GET /api/tasks` with no `status`. The count request is a separate `GET` with `status=open` and `size=1`.
