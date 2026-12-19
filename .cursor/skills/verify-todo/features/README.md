@@ -42,4 +42,5 @@ Each feature file starts with an H1 title and one paragraph describing the user-
 - [Delete a task](./delete-task.md) covers removing one task without touching the others. Feature ID `delete`.
 - [Filter tasks](./filter-tasks.md) covers all tasks, open tasks, and done tasks. Feature ID `filter`.
 - [Edit a task title](./edit-task.md) covers saving a new title, rejecting a blank one, cancelling, and persistence. Feature ID `edit`.
-- [Clear completed tasks](./clear-completed.md) covers removing every done task, keeping open ones, the always-visible button, and persistence. Feature ID `clear`.
+- [Count open tasks](./pending-count.md) covers the open-task counter on load, after add, toggle, and delete, and while the filter changes. Feature ID `count`.
+- [Clear completed tasks](./clear-completed.md) covers removing every done task, keeping open ones, the always-visible button, the open-task count, and persistence. Feature ID `clear`.

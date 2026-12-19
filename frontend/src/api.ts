@@ -33,6 +33,23 @@ async function request<T>(path: string, init?: RequestInit): Promise<T> {
 export const listTasks = (status?: 'open' | 'done') =>
   request<Task[]>(status === undefined ? '/api/tasks' : `/api/tasks?status=${status}`)
 
+const OPEN_COUNT_PATH = '/api/tasks?status=open&size=1'
+
+export async function countOpenTasks(): Promise<number> {
+  const response = await fetch(OPEN_COUNT_PATH, {
+    headers: { 'Content-Type': 'application/json' },
+  })
+  if (!response.ok) {
+    throw new Error(`GET ${OPEN_COUNT_PATH} failed: ${response.status}`)
+  }
+  const raw = response.headers.get('X-Total-Count')
+  const count = Number(raw)
+  if (raw === null || raw.trim() === '' || !Number.isInteger(count) || count < 0) {
+    throw new Error(`GET ${OPEN_COUNT_PATH} failed: ${response.status}`)
+  }
+  return count
+}
+
 export const createTask = (title: string) =>
   request<Task>('/api/tasks', { method: 'POST', body: JSON.stringify({ title }) })
 

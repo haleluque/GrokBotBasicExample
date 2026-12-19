@@ -4,12 +4,41 @@ import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import App from './App'
 import type { Task } from './api'
 
-function jsonResponse(body: unknown, status = 200) {
-  return Promise.resolve(new Response(status === 204 ? null : JSON.stringify(body), { status }))
+const OPEN_COUNT_PATH = '/api/tasks?status=open&size=1'
+
+function jsonResponse(body: unknown, status = 200, extraHeaders?: HeadersInit) {
+  const headers = new Headers(extraHeaders)
+  if (status !== 204 && !headers.has('Content-Type')) headers.set('Content-Type', 'application/json')
+  if (Array.isArray(body) && status >= 200 && status < 300 && !headers.has('X-Total-Count')) {
+    headers.set('X-Total-Count', String(body.length))
+  }
+  return Promise.resolve(new Response(status === 204 ? null : JSON.stringify(body), { status, headers }))
+}
+
+function openCountResponse(source: Task[]) {
+  const open = source.filter((task) => !task.done)
+  return jsonResponse(open.slice(0, 1), 200, { 'X-Total-Count': String(open.length) })
+}
+
+function isOpenCountRequest(path: string, init?: RequestInit) {
+  return (init?.method ?? 'GET') === 'GET' && path === OPEN_COUNT_PATH
 }
 
 function callsFor(method: string) {
   return vi.mocked(fetch).mock.calls.filter((call) => ((call[1] as RequestInit | undefined)?.method ?? 'GET') === method)
+}
+
+async function findPendingStatus(count: number) {
+  await waitFor(() => {
+    expect(screen.getByRole('status')).toHaveTextContent(new RegExp(`^${count} por hacer$`))
+  })
+  return screen.getByRole('status')
+}
+
+function pendingStatus(count: number) {
+  const status = screen.getByRole('status')
+  expect(status).toHaveTextContent(new RegExp(`^${count} por hacer$`))
+  return status
 }
 
 describe('App', () => {
@@ -30,7 +59,9 @@ describe('App', () => {
               : status === 'done'
                 ? tasks.filter((task) => task.done)
                 : tasks
-          return jsonResponse(visible)
+          const size = url.searchParams.get('size')
+          const page = size ? visible.slice(0, Number(size)) : visible
+          return jsonResponse(page, 200, { 'X-Total-Count': String(visible.length) })
         }
         if (method === 'POST') {
           const { title } = JSON.parse(init!.body as string)
@@ -279,6 +310,11 @@ describe('App', () => {
     vi.stubGlobal(
       'fetch',
       vi.fn((path: string) => {
+        if (path === OPEN_COUNT_PATH) {
+          return jsonResponse([{ id: 1, title: 'Abierta', done: false, createdAt: '2026-12-17T00:00:00Z' }], 200, {
+            'X-Total-Count': '1',
+          })
+        }
         if (path === '/api/tasks?status=open') return openPending
         if (path === '/api/tasks?status=done') {
           return jsonResponse([{ id: 2, title: 'Cerrada', done: true, createdAt: '2026-12-17T00:00:01Z' }])
@@ -321,6 +357,12 @@ describe('App', () => {
       'fetch',
       vi.fn((path: string, init?: RequestInit) => {
         const method = init?.method ?? 'GET'
+        if (isOpenCountRequest(path, init)) {
+          return openCountResponse([
+            { id: 1, title: 'Escribir tests', done: false, createdAt: '2026-12-17T00:00:00Z' },
+            { id: 2, title: 'Revisar PR', done: false, createdAt: '2026-12-17T00:00:01Z' },
+          ])
+        }
         if (method === 'GET' && path === '/api/tasks') {
           return jsonResponse([{ id: 1, title: 'Escribir tests', done: false, createdAt: '2026-12-17T00:00:00Z' }])
         }
@@ -375,6 +417,7 @@ describe('App', () => {
       'fetch',
       vi.fn((path: string, init?: RequestInit) => {
         const method = init?.method ?? 'GET'
+        if (isOpenCountRequest(path, init)) return openCountResponse(stored)
         if (method === 'GET' && path === '/api/tasks') return jsonResponse(stored)
         if (method === 'GET' && path === '/api/tasks?status=done') return jsonResponse(stored.filter((task) => task.done))
         if (method === 'GET' && path === '/api/tasks?status=open') return jsonResponse(stored.filter((task) => !task.done))
@@ -415,6 +458,7 @@ describe('App', () => {
       'fetch',
       vi.fn((path: string, init?: RequestInit) => {
         const method = init?.method ?? 'GET'
+        if (isOpenCountRequest(path, init)) return openCountResponse(tasks)
         if (method === 'GET' && path === '/api/tasks') {
           return new Promise<Response>((resolve) => {
             releaseList = resolve
@@ -450,6 +494,7 @@ describe('App', () => {
       'fetch',
       vi.fn((path: string, init?: RequestInit) => {
         const method = init?.method ?? 'GET'
+        if (isOpenCountRequest(path, init)) return openCountResponse(tasks)
         if (method === 'GET' && path === '/api/tasks') {
           return new Promise<Response>((resolve) => {
             releaseList = resolve
@@ -480,6 +525,12 @@ describe('App', () => {
       'fetch',
       vi.fn((path: string, init?: RequestInit) => {
         const method = init?.method ?? 'GET'
+        if (isOpenCountRequest(path, init)) {
+          return openCountResponse([
+            { id: 1, title: 'Escribir tests', done: false, createdAt: '2026-12-17T00:00:00Z' },
+            { id: 2, title: 'Hecho', done: true, createdAt: '2026-12-17T00:00:02Z' },
+          ])
+        }
         if (method === 'GET' && path === '/api/tasks') {
           return jsonResponse([
             { id: 1, title: 'Escribir tests', done: false, createdAt: '2026-12-17T00:00:00Z' },
@@ -870,6 +921,9 @@ describe('App', () => {
       'fetch',
       vi.fn((path: string, init?: RequestInit) => {
         const method = init?.method ?? 'GET'
+        if (isOpenCountRequest(path, init)) {
+          return openCountResponse([{ id: 1, title: 'Escribir tests', done: false, createdAt: '2026-12-17T00:00:00Z' }])
+        }
         if (method === 'GET') {
           gets += 1
           if (gets === 2) {
@@ -926,6 +980,7 @@ describe('App', () => {
       'fetch',
       vi.fn((path: string, init?: RequestInit) => {
         const method = init?.method ?? 'GET'
+        if (isOpenCountRequest(path, init)) return openCountResponse(stored)
         if (method === 'GET' && path === '/api/tasks') return jsonResponse(stored)
         if (method === 'GET' && path === '/api/tasks?status=open') return jsonResponse(stored.filter((task) => !task.done))
         if (method === 'GET' && path === '/api/tasks?status=done') return jsonResponse(stored.filter((task) => task.done))
@@ -1014,6 +1069,9 @@ describe('App', () => {
       'fetch',
       vi.fn((path: string, init?: RequestInit) => {
         const method = init?.method ?? 'GET'
+        if (isOpenCountRequest(path, init)) {
+          return openCountResponse([{ id: 1, title: 'Escribir tests', done: false, createdAt: '2026-12-17T00:00:00Z' }])
+        }
         if (method === 'GET') {
           gets += 1
           if (gets === 2) {
@@ -1289,6 +1347,7 @@ describe('App', () => {
       'fetch',
       vi.fn((path: string, init?: RequestInit) => {
         const method = init?.method ?? 'GET'
+        if (isOpenCountRequest(path, init)) return openCountResponse(stored)
         if (method === 'GET') {
           gets += 1
           if (gets === 3) {
@@ -1415,6 +1474,159 @@ describe('App', () => {
     )
   })
 
+  it('shows the open-task count from X-Total-Count on first load', async () => {
+    tasks.push({ id: 2, title: 'Hecho', done: true, createdAt: '2026-12-17T00:00:02Z' })
+    render(<App />)
+
+    expect(await findPendingStatus(1)).toBeInTheDocument()
+    expect(fetch).toHaveBeenCalledWith(OPEN_COUNT_PATH, expect.anything())
+  })
+
+  it('shows 0 por hacer when every task is done', async () => {
+    tasks = [{ id: 1, title: 'Hecho', done: true, createdAt: '2026-12-17T00:00:00Z' }]
+    render(<App />)
+
+    expect(await findPendingStatus(0)).toBeInTheDocument()
+  })
+
+  it('refreshes the open-task count after add, toggle, delete and title save', async () => {
+    const user = userEvent.setup()
+    render(<App />)
+    expect(await findPendingStatus(1)).toBeInTheDocument()
+
+    await user.type(screen.getByLabelText('Nueva tarea'), 'Revisar PR')
+    await user.click(screen.getByRole('button', { name: 'Añadir' }))
+    expect(await findPendingStatus(2)).toBeInTheDocument()
+
+    await user.click(screen.getByRole('checkbox', { name: 'Revisar PR' }))
+    expect(await findPendingStatus(1)).toBeInTheDocument()
+
+    await user.click(screen.getByRole('checkbox', { name: 'Revisar PR' }))
+    expect(await findPendingStatus(2)).toBeInTheDocument()
+
+    await user.click(screen.getByRole('button', { name: 'Borrar Revisar PR' }))
+    expect(await findPendingStatus(1)).toBeInTheDocument()
+
+    await user.click(screen.getByRole('button', { name: 'Editar Escribir tests' }))
+    const editor = screen.getByRole('textbox', { name: 'Título de Escribir tests' })
+    await user.clear(editor)
+    await user.type(editor, 'Seguir tests')
+    await user.click(screen.getByRole('button', { name: 'Guardar' }))
+
+    expect(await screen.findByText('Seguir tests')).toBeInTheDocument()
+    pendingStatus(1)
+    expect(vi.mocked(fetch).mock.calls.filter((call) => call[0] === OPEN_COUNT_PATH).length).toBeGreaterThan(4)
+  })
+
+  it('keeps the open-task count independent of the active filter', async () => {
+    const user = userEvent.setup()
+    tasks.push({ id: 2, title: 'Hecho', done: true, createdAt: '2026-12-17T00:00:02Z' })
+    render(<App />)
+    expect(await findPendingStatus(1)).toBeInTheDocument()
+
+    await user.click(screen.getByRole('button', { name: 'Pendientes' }))
+    await waitFor(() => expect(screen.queryByText('Hecho')).not.toBeInTheDocument())
+    pendingStatus(1)
+
+    await user.click(screen.getByRole('button', { name: 'Completadas' }))
+    await waitFor(() => expect(screen.queryByText('Escribir tests')).not.toBeInTheDocument())
+    pendingStatus(1)
+
+    await user.click(screen.getByRole('button', { name: 'Todas' }))
+    expect(await screen.findByText('Escribir tests')).toBeInTheDocument()
+    pendingStatus(1)
+  })
+
+  it('ignores a late open-count response that arrives after a newer one', async () => {
+    const user = userEvent.setup()
+    let releaseStale: (response: Response) => void = () => {}
+    let countCalls = 0
+    vi.stubGlobal(
+      'fetch',
+      vi.fn((path: string, init?: RequestInit) => {
+        const method = init?.method ?? 'GET'
+        if (isOpenCountRequest(path, init)) {
+          countCalls += 1
+          if (countCalls === 1) {
+            return new Promise<Response>((resolve) => {
+              releaseStale = resolve
+            })
+          }
+          return jsonResponse([{ id: 2, title: 'Revisar PR', done: false, createdAt: '2026-12-17T00:00:01Z' }], 200, {
+            'X-Total-Count': '2',
+          })
+        }
+        if (method === 'GET' && path === '/api/tasks') {
+          return jsonResponse(
+            countCalls > 1
+              ? [
+                  { id: 1, title: 'Escribir tests', done: false, createdAt: '2026-12-17T00:00:00Z' },
+                  { id: 2, title: 'Revisar PR', done: false, createdAt: '2026-12-17T00:00:01Z' },
+                ]
+              : [{ id: 1, title: 'Escribir tests', done: false, createdAt: '2026-12-17T00:00:00Z' }],
+          )
+        }
+        if (method === 'POST') {
+          return jsonResponse({ id: 2, title: 'Revisar PR', done: false, createdAt: '2026-12-17T00:00:01Z' }, 201)
+        }
+        throw new Error(`${method} ${path}`)
+      }),
+    )
+
+    render(<App />)
+    await screen.findByText('Escribir tests')
+    await user.type(screen.getByLabelText('Nueva tarea'), 'Revisar PR')
+    await user.click(screen.getByRole('button', { name: 'Añadir' }))
+
+    expect(await findPendingStatus(2)).toBeInTheDocument()
+
+    await act(async () => {
+      releaseStale(
+        new Response(JSON.stringify([{ id: 1, title: 'Escribir tests', done: false, createdAt: '2026-12-17T00:00:00Z' }]), {
+          status: 200,
+          headers: { 'Content-Type': 'application/json', 'X-Total-Count': '1' },
+        }),
+      )
+    })
+
+    pendingStatus(2)
+    expect(screen.getByRole('status')).not.toHaveTextContent(/^1 por hacer$/)
+  })
+
+  it('keeps the previous open-task count when the count request fails', async () => {
+    const user = userEvent.setup()
+    let failCount = false
+    vi.stubGlobal(
+      'fetch',
+      vi.fn((path: string, init?: RequestInit) => {
+        const method = init?.method ?? 'GET'
+        if (isOpenCountRequest(path, init)) {
+          if (failCount) return jsonResponse({}, 503)
+          return openCountResponse(tasks)
+        }
+        if (method === 'GET' && path === '/api/tasks') return jsonResponse(tasks)
+        if (method === 'POST') {
+          const { title } = JSON.parse(init!.body as string)
+          const created = { id: 2, title, done: false, createdAt: '2026-12-17T00:00:01Z' }
+          tasks.push(created)
+          return jsonResponse(created, 201)
+        }
+        throw new Error(`${method} ${path}`)
+      }),
+    )
+
+    render(<App />)
+    expect(await findPendingStatus(1)).toBeInTheDocument()
+
+    failCount = true
+    await user.type(screen.getByLabelText('Nueva tarea'), 'Revisar PR')
+    await user.click(screen.getByRole('button', { name: 'Añadir' }))
+
+    expect(await screen.findByRole('alert')).toHaveTextContent(/^GET \/api\/tasks\?status=open&size=1 failed: 503$/)
+    pendingStatus(1)
+    expect(await screen.findByText('Revisar PR')).toBeInTheDocument()
+  })
+
   it('shows Borrar completadas with an empty list and does not ask for confirmation', async () => {
     const user = userEvent.setup()
     const confirm = vi.spyOn(window, 'confirm')
@@ -1423,6 +1635,7 @@ describe('App', () => {
 
     expect(await screen.findByRole('button', { name: 'Borrar completadas' })).toBeInTheDocument()
     expect(screen.queryByRole('listitem')).not.toBeInTheDocument()
+    expect(await findPendingStatus(0)).toBeInTheDocument()
 
     await user.click(screen.getByRole('button', { name: 'Borrar completadas' }))
 
@@ -1432,6 +1645,7 @@ describe('App', () => {
     expect(confirm).not.toHaveBeenCalled()
     expect(screen.getByRole('button', { name: 'Borrar completadas' })).toBeInTheDocument()
     expect(screen.queryByRole('alert')).not.toBeInTheDocument()
+    pendingStatus(0)
     confirm.mockRestore()
   })
 
@@ -1441,6 +1655,7 @@ describe('App', () => {
 
     expect(screen.getByRole('button', { name: 'Borrar completadas' })).toBeInTheDocument()
     expect(screen.getByRole('checkbox', { name: 'Escribir tests' })).not.toBeChecked()
+    expect(await findPendingStatus(1)).toBeInTheDocument()
   })
 
   it('clears completed tasks, keeps open ones, and reloads the active filter', async () => {
@@ -1449,6 +1664,7 @@ describe('App', () => {
     tasks.push({ id: 2, title: 'Hecho', done: true, createdAt: '2026-12-17T00:00:02Z' })
     render(<App />)
     await screen.findByText('Hecho')
+    expect(await findPendingStatus(1)).toBeInTheDocument()
 
     expect(screen.getByRole('button', { name: 'Borrar completadas' })).toBeInTheDocument()
     await user.click(screen.getByRole('button', { name: 'Borrar completadas' }))
@@ -1461,6 +1677,7 @@ describe('App', () => {
     expect(fetch).toHaveBeenCalledWith('/api/tasks/completed', expect.objectContaining({ method: 'DELETE' }))
     expect(callsFor('DELETE')).toEqual([['/api/tasks/completed', expect.objectContaining({ method: 'DELETE' })]])
     expect(fetch).toHaveBeenCalledWith('/api/tasks', expect.anything())
+    expect(await findPendingStatus(1)).toBeInTheDocument()
     confirm.mockRestore()
   })
 
@@ -1481,6 +1698,7 @@ describe('App', () => {
     expect(screen.queryByText('Hecho')).not.toBeInTheDocument()
     expect(screen.getByRole('button', { name: 'Pendientes', pressed: true })).toBeInTheDocument()
     expect(fetch).toHaveBeenCalledWith('/api/tasks?status=open', expect.anything())
+    expect(await findPendingStatus(1)).toBeInTheDocument()
   })
 
   it('reloads Completadas after clearing completed tasks', async () => {
@@ -1500,6 +1718,7 @@ describe('App', () => {
     expect(screen.getByRole('button', { name: 'Borrar completadas' })).toBeInTheDocument()
     expect(fetch).toHaveBeenCalledWith('/api/tasks/completed', expect.objectContaining({ method: 'DELETE' }))
     expect(fetch).toHaveBeenCalledWith('/api/tasks?status=done', expect.anything())
+    expect(await findPendingStatus(1)).toBeInTheDocument()
   })
 
   it('shows the exact alert when clearing completed tasks fails', async () => {
@@ -1508,6 +1727,7 @@ describe('App', () => {
       'fetch',
       vi.fn((path: string, init?: RequestInit) => {
         const method = init?.method ?? 'GET'
+        if (isOpenCountRequest(path, init)) return openCountResponse(tasks)
         if (method === 'GET') return jsonResponse(tasks)
         if (method === 'DELETE' && path === '/api/tasks/completed') return jsonResponse({}, 500)
         throw new Error(`unexpected ${method} ${path}`)
@@ -1515,12 +1735,57 @@ describe('App', () => {
     )
     render(<App />)
     await screen.findByText('Escribir tests')
+    expect(await findPendingStatus(1)).toBeInTheDocument()
 
     await user.click(screen.getByRole('button', { name: 'Borrar completadas' }))
 
     expect(await screen.findByRole('alert')).toHaveTextContent(/^DELETE \/api\/tasks\/completed failed: 500$/)
     expect(screen.getByText('Escribir tests')).toBeInTheDocument()
     expect(screen.getByRole('button', { name: 'Borrar completadas' })).toBeInTheDocument()
+    pendingStatus(1)
+  })
+
+  it('refreshes the open-task count after clearing completed tasks', async () => {
+    const user = userEvent.setup()
+    tasks.push({ id: 2, title: 'Hecho', done: true, createdAt: '2026-12-17T00:00:02Z' })
+    render(<App />)
+    await screen.findByText('Hecho')
+    expect(await findPendingStatus(1)).toBeInTheDocument()
+    const countCallsBefore = vi.mocked(fetch).mock.calls.filter((call) => call[0] === OPEN_COUNT_PATH).length
+
+    await user.click(screen.getByRole('button', { name: 'Borrar completadas' }))
+
+    await waitFor(() => expect(screen.queryByText('Hecho')).not.toBeInTheDocument())
+    expect(screen.getByText('Escribir tests')).toBeInTheDocument()
+    expect(await findPendingStatus(1)).toBeInTheDocument()
+    expect(vi.mocked(fetch).mock.calls.filter((call) => call[0] === OPEN_COUNT_PATH).length).toBeGreaterThan(
+      countCallsBefore,
+    )
+  })
+
+  it('keeps the previous open-task count when clearing completed tasks fails', async () => {
+    const user = userEvent.setup()
+    tasks.push({ id: 2, title: 'Hecho', done: true, createdAt: '2026-12-17T00:00:02Z' })
+    vi.stubGlobal(
+      'fetch',
+      vi.fn((path: string, init?: RequestInit) => {
+        const method = init?.method ?? 'GET'
+        if (isOpenCountRequest(path, init)) return openCountResponse(tasks)
+        if (method === 'GET' && path === '/api/tasks') return jsonResponse(tasks)
+        if (method === 'DELETE' && path === '/api/tasks/completed') return jsonResponse({}, 503)
+        throw new Error(`unexpected ${method} ${path}`)
+      }),
+    )
+    render(<App />)
+    await screen.findByText('Hecho')
+    expect(await findPendingStatus(1)).toBeInTheDocument()
+
+    await user.click(screen.getByRole('button', { name: 'Borrar completadas' }))
+
+    expect(await screen.findByRole('alert')).toHaveTextContent(/^DELETE \/api\/tasks\/completed failed: 503$/)
+    expect(screen.getByText('Hecho')).toBeInTheDocument()
+    expect(screen.getByText('Escribir tests')).toBeInTheDocument()
+    pendingStatus(1)
   })
 
   it('reloads the active filter when clearing completed tasks finishes after the filter changed', async () => {
@@ -1534,6 +1799,7 @@ describe('App', () => {
       'fetch',
       vi.fn((path: string, init?: RequestInit) => {
         const method = init?.method ?? 'GET'
+        if (isOpenCountRequest(path, init)) return openCountResponse(stored)
         if (method === 'GET' && path === '/api/tasks') return jsonResponse(stored.map((task) => ({ ...task })))
         if (method === 'GET' && path === '/api/tasks?status=done') {
           return jsonResponse(stored.filter((task) => task.done).map((task) => ({ ...task })))
@@ -1571,6 +1837,7 @@ describe('App', () => {
     expect(screen.queryByText('Escribir tests')).not.toBeInTheDocument()
     expect(screen.getByRole('button', { name: 'Completadas', pressed: true })).toBeInTheDocument()
     expect(fetch).toHaveBeenCalledWith('/api/tasks?status=done', expect.anything())
+    expect(await findPendingStatus(1)).toBeInTheDocument()
   })
 
   it('ignores a late clear reload after the user adds a task', async () => {
@@ -1585,6 +1852,7 @@ describe('App', () => {
       'fetch',
       vi.fn((path: string, init?: RequestInit) => {
         const method = init?.method ?? 'GET'
+        if (isOpenCountRequest(path, init)) return openCountResponse(stored)
         if (method === 'GET' && path === '/api/tasks') {
           gets += 1
           if (gets === 2) {
@@ -1633,6 +1901,7 @@ describe('App', () => {
     expect(screen.getByText('Revisar PR')).toBeInTheDocument()
     expect(screen.getByText('Escribir tests')).toBeInTheDocument()
     expect(screen.queryByText('Hecho')).not.toBeInTheDocument()
+    expect(await findPendingStatus(2)).toBeInTheDocument()
   })
 
   it('ignores a late clear reload that still lists a completed task', async () => {
@@ -1647,6 +1916,7 @@ describe('App', () => {
       'fetch',
       vi.fn((path: string, init?: RequestInit) => {
         const method = init?.method ?? 'GET'
+        if (isOpenCountRequest(path, init)) return openCountResponse(stored)
         if (method === 'GET' && path === '/api/tasks') {
           gets += 1
           if (gets === 2) {
@@ -1693,6 +1963,7 @@ describe('App', () => {
     expect(screen.getByText('Escribir tests')).toBeInTheDocument()
     expect(screen.queryByText('Hecho')).not.toBeInTheDocument()
     expect(screen.getByRole('button', { name: 'Pendientes', pressed: true })).toBeInTheDocument()
+    expect(await findPendingStatus(1)).toBeInTheDocument()
   })
 
   it('keeps a later mutation error when a late clear finishes', async () => {
@@ -1706,6 +1977,7 @@ describe('App', () => {
       'fetch',
       vi.fn((path: string, init?: RequestInit) => {
         const method = init?.method ?? 'GET'
+        if (isOpenCountRequest(path, init)) return openCountResponse(stored)
         if (method === 'GET') return jsonResponse(stored.map((task) => ({ ...task })))
         if (method === 'DELETE' && path === '/api/tasks/completed') {
           return new Promise<Response>((resolve) => {

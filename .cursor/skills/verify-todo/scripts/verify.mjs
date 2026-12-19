@@ -2,7 +2,7 @@
 // Verification harness for the todo app. Usage:
 //   node .cursor/skills/verify-todo/scripts/verify.mjs launch
 //   node .cursor/skills/verify-todo/scripts/verify.mjs doctor
-//   node .cursor/skills/verify-todo/scripts/verify.mjs drive <list|add|toggle|delete|filter|edit|clear>
+//   node .cursor/skills/verify-todo/scripts/verify.mjs drive <list|add|toggle|delete|filter|edit|count|clear>
 //   node .cursor/skills/verify-todo/scripts/verify.mjs cleanup
 // Run it from the repository root. State lives in .verify/ (gitignored).
 
@@ -494,11 +494,84 @@ function createFeatures({ page, api, apiUrl, proof, consoleErrors }) {
       await proof('edit-persist', 'edit-persist')
     },
 
+    async count() {
+      const pending = (n) => page.getByRole('status').filter({ hasText: new RegExp(`^${n} por hacer$`) })
+
+      await page.goto('/')
+      await page.getByRole('heading', { name: 'Tareas' }).waitFor()
+      await pending(0).waitFor()
+      assert.equal(await page.getByRole('listitem').count(), 0, 'count-empty: expected no items')
+      assert.equal(await page.getByRole('alert').count(), 0, 'count-empty: expected no error')
+      await proof('count-empty', 'count-empty')
+
+      await page.getByRole('textbox', { name: 'Nueva tarea' }).fill('Count open')
+      await page.getByRole('button', { name: 'Añadir' }).click()
+      await item('Count open').waitFor()
+      await pending(1).waitFor()
+      await proof('count-add', 'count-add')
+      assert.equal((await api()).filter((task) => !task.done).length, 1, 'count-add: API must store one open task')
+
+      await page.getByRole('textbox', { name: 'Nueva tarea' }).fill('Count done')
+      await page.getByRole('button', { name: 'Añadir' }).click()
+      await item('Count done').waitFor()
+      await pending(2).waitFor()
+
+      await page.getByRole('checkbox', { name: 'Count done' }).click()
+      await until('Count done checked', () => page.getByRole('checkbox', { name: 'Count done' }).isChecked())
+      await pending(1).waitFor()
+      await proof('count-toggle-done', 'count-toggle-done')
+      assert.equal((await api()).find((task) => task.title === 'Count done')?.done, true, 'count-toggle-done: API must report done=true')
+
+      await page.getByRole('checkbox', { name: 'Count done' }).click()
+      await until('Count done unchecked', async () => !(await page.getByRole('checkbox', { name: 'Count done' }).isChecked()))
+      await pending(2).waitFor()
+      await proof('count-toggle-undo', 'count-toggle-undo')
+      assert.equal((await api()).find((task) => task.title === 'Count done')?.done, false, 'count-toggle-undo: API must report done=false')
+
+      await page.getByRole('checkbox', { name: 'Count done' }).click()
+      await until('Count done checked again', () => page.getByRole('checkbox', { name: 'Count done' }).isChecked())
+      await pending(1).waitFor()
+
+      await page.getByRole('button', { name: 'Pendientes', exact: true }).click()
+      await item('Count done').waitFor({ state: 'detached' })
+      await pending(1).waitFor()
+      await proof('count-filter-open', 'count-filter-open')
+
+      await page.getByRole('button', { name: 'Completadas', exact: true }).click()
+      await item('Count open').waitFor({ state: 'detached' })
+      await item('Count done').waitFor()
+      await pending(1).waitFor()
+      await proof('count-filter-done', 'count-filter-done')
+
+      await page.getByRole('button', { name: 'Todas', exact: true }).click()
+      await item('Count open').waitFor()
+      await item('Count done').waitFor()
+      await pending(1).waitFor()
+      await proof('count-filter-all', 'count-filter-all')
+
+      await page.getByRole('button', { name: 'Borrar Count open' }).click()
+      await item('Count open').waitFor({ state: 'detached' })
+      await pending(0).waitFor()
+      await proof('count-delete', 'count-delete')
+      assert.deepEqual(
+        (await api()).map((task) => ({ title: task.title, done: task.done })),
+        [{ title: 'Count done', done: true }],
+        'count-delete: API must keep only the done task',
+      )
+
+      await page.reload()
+      await pending(0).waitFor()
+      await item('Count done').waitFor()
+      await proof('count-persist', 'count-persist')
+    },
+
     async clear() {
+      const pending = (n) => page.getByRole('status').filter({ hasText: new RegExp(`^${n} por hacer$`) })
       await page.goto('/')
       await page.getByRole('heading', { name: 'Tareas' }).waitFor()
       const clearButton = () => page.getByRole('button', { name: 'Borrar completadas', exact: true })
       await clearButton().waitFor()
+      await pending(0).waitFor()
       assert.equal(await page.getByRole('listitem').count(), 0, 'clear-empty: expected no items')
       assert.equal(await page.getByRole('alert').count(), 0, 'clear-empty: expected no error')
       await proof('clear-empty', 'clear-empty')
@@ -517,6 +590,7 @@ function createFeatures({ page, api, apiUrl, proof, consoleErrors }) {
       await item('Keep open').waitFor()
       await item('Already done').waitFor()
       await clearButton().waitFor()
+      await pending(1).waitFor()
       assert.equal(await page.getByRole('listitem').count(), 2, 'clear-before: expected both tasks')
       assert.equal(await page.getByRole('checkbox', { name: 'Keep open' }).isChecked(), false)
       assert.equal(await page.getByRole('checkbox', { name: 'Already done' }).isChecked(), true)
@@ -525,6 +599,7 @@ function createFeatures({ page, api, apiUrl, proof, consoleErrors }) {
       await clearButton().click()
       await item('Already done').waitFor({ state: 'detached' })
       await item('Keep open').waitFor()
+      await pending(1).waitFor()
       assert.equal(await page.getByRole('listitem').count(), 1, 'clear-remove: only the open task stays')
       assert.equal(await page.getByRole('checkbox', { name: 'Keep open' }).isChecked(), false)
       await proof('clear-after', 'clear-after')
@@ -535,12 +610,14 @@ function createFeatures({ page, api, apiUrl, proof, consoleErrors }) {
       )
 
       await clearButton().waitFor()
+      await pending(1).waitFor()
       assert.equal(await page.getByRole('checkbox', { checked: true }).count(), 0, 'clear-visible: nothing is done')
       await proof('clear-visible', 'clear-visible')
 
       await page.reload()
       await item('Keep open').waitFor()
       await clearButton().waitFor()
+      await pending(1).waitFor()
       assert.equal(await item('Already done').count(), 0, 'clear-persist: completed task stays gone after reload')
       assert.equal(await page.getByRole('checkbox', { name: 'Keep open' }).isChecked(), false, 'clear-persist: open task stays open')
       await proof('clear-persist', 'clear-persist')
@@ -622,5 +699,5 @@ const [command, argument] = process.argv.slice(2)
 if (!existsSync(path.join(ROOT, 'backend', 'pom.xml'))) fail('Run this from the repository root.')
 
 const commands = { launch, doctor, drive: () => drive(argument), cleanup }
-if (!commands[command]) fail('Usage: verify.mjs <launch|doctor|drive <list|add|toggle|delete|filter|edit|clear>|cleanup>')
+if (!commands[command]) fail('Usage: verify.mjs <launch|doctor|drive <list|add|toggle|delete|filter|edit|count|clear>|cleanup>')
 await commands[command]()

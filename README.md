@@ -34,3 +34,4 @@ Para verlo funcionar, arranca el back y el front en dos terminales y abre <http:
 | `PUT` | `/api/tasks/{id}` | `{"title": "..."}` | `200` con la tarea (`id`, `title`, `done`, `createdAt`; título recortado con `strip()`; `done` y `createdAt` no cambian), `400` si el título falta, está vacío o en blanco (mismo error que `POST`), `404` si no existe. Un título repetido o idéntico al actual también es `200` |
 | `PATCH` | `/api/tasks/{id}` | `{"done": true}` o `{"done": false}` | `200` con la tarea, `400` si `done` falta o es `null` (mismo formato de error que `POST` con título inválido), `404` si no existe |
 | `DELETE` | `/api/tasks/{id}` | | `204`, `404` si no existe |
+| `DELETE` | `/api/tasks/completed` | | `204` con cuerpo vacío, también si no hay tareas completadas. Las tareas abiertas no cambian |

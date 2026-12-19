@@ -42,6 +42,11 @@ li {
   color: #b00020;
 }
 
+[role='status'] {
+  margin: 0.75rem 0 0;
+  color: #555;
+}
+
 .filters {
   display: flex;
   gap: 0.5rem;
