@@ -30,6 +30,10 @@ public class TaskService {
         return Optional.ofNullable(tasks.computeIfPresent(id, (key, task) -> task.withDone(done)));
     }
 
+    public Optional<Task> rename(long id, String title) {
+        return Optional.ofNullable(tasks.computeIfPresent(id, (key, task) -> task.withTitle(title)));
+    }
+
     public boolean delete(long id) {
         return tasks.remove(id) != null;
     }
