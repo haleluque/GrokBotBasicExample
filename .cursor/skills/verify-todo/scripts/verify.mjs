@@ -2,7 +2,7 @@
 // Verification harness for the todo app. Usage:
 //   node .cursor/skills/verify-todo/scripts/verify.mjs launch
 //   node .cursor/skills/verify-todo/scripts/verify.mjs doctor
-//   node .cursor/skills/verify-todo/scripts/verify.mjs drive <list|add|toggle|delete|filter|edit>
+//   node .cursor/skills/verify-todo/scripts/verify.mjs drive <list|add|toggle|delete|filter|edit|clear>
 //   node .cursor/skills/verify-todo/scripts/verify.mjs cleanup
 // Run it from the repository root. State lives in .verify/ (gitignored).
 
@@ -493,6 +493,58 @@ function createFeatures({ page, api, apiUrl, proof, consoleErrors }) {
       assert.equal(await page.getByRole('checkbox', { name: 'Revised title' }).isChecked(), false, 'edit-persist: still open after reload')
       await proof('edit-persist', 'edit-persist')
     },
+
+    async clear() {
+      await page.goto('/')
+      await page.getByRole('heading', { name: 'Tareas' }).waitFor()
+      const clearButton = () => page.getByRole('button', { name: 'Borrar completadas', exact: true })
+      await clearButton().waitFor()
+      assert.equal(await page.getByRole('listitem').count(), 0, 'clear-empty: expected no items')
+      assert.equal(await page.getByRole('alert').count(), 0, 'clear-empty: expected no error')
+      await proof('clear-empty', 'clear-empty')
+
+      const openTask = await seed('Keep open')
+      const doneTask = await seed('Already done')
+      assert.equal(openTask.done, false, 'clear: the first fixture starts open')
+      const patched = await fetch(`${apiUrl}/${doneTask.id}`, {
+        method: 'PATCH',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ done: true }),
+      })
+      assert.equal(patched.status, 200, 'clear: marking the second fixture done failed')
+
+      await page.reload()
+      await item('Keep open').waitFor()
+      await item('Already done').waitFor()
+      await clearButton().waitFor()
+      assert.equal(await page.getByRole('listitem').count(), 2, 'clear-before: expected both tasks')
+      assert.equal(await page.getByRole('checkbox', { name: 'Keep open' }).isChecked(), false)
+      assert.equal(await page.getByRole('checkbox', { name: 'Already done' }).isChecked(), true)
+      await proof('clear-before', 'clear-before')
+
+      await clearButton().click()
+      await item('Already done').waitFor({ state: 'detached' })
+      await item('Keep open').waitFor()
+      assert.equal(await page.getByRole('listitem').count(), 1, 'clear-remove: only the open task stays')
+      assert.equal(await page.getByRole('checkbox', { name: 'Keep open' }).isChecked(), false)
+      await proof('clear-after', 'clear-after')
+      assert.deepEqual(
+        (await api()).map((task) => ({ title: task.title, done: task.done })),
+        [{ title: 'Keep open', done: false }],
+        'clear-remove: API must keep only the open task',
+      )
+
+      await clearButton().waitFor()
+      assert.equal(await page.getByRole('checkbox', { checked: true }).count(), 0, 'clear-visible: nothing is done')
+      await proof('clear-visible', 'clear-visible')
+
+      await page.reload()
+      await item('Keep open').waitFor()
+      await clearButton().waitFor()
+      assert.equal(await item('Already done').count(), 0, 'clear-persist: completed task stays gone after reload')
+      assert.equal(await page.getByRole('checkbox', { name: 'Keep open' }).isChecked(), false, 'clear-persist: open task stays open')
+      await proof('clear-persist', 'clear-persist')
+    },
   }
 }
 
@@ -570,5 +622,5 @@ const [command, argument] = process.argv.slice(2)
 if (!existsSync(path.join(ROOT, 'backend', 'pom.xml'))) fail('Run this from the repository root.')
 
 const commands = { launch, doctor, drive: () => drive(argument), cleanup }
-if (!commands[command]) fail('Usage: verify.mjs <launch|doctor|drive <list|add|toggle|delete|filter|edit>|cleanup>')
+if (!commands[command]) fail('Usage: verify.mjs <launch|doctor|drive <list|add|toggle|delete|filter|edit|clear>|cleanup>')
 await commands[command]()

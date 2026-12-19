@@ -62,3 +62,7 @@ li {
 .edit-form {
   flex: 1;
 }
+
+main > button {
+  margin-top: 1rem;
+}

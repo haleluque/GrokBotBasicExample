@@ -1,5 +1,5 @@
 import { useEffect, useRef, useState, type FormEvent } from 'react'
-import { createTask, deleteTask, listTasks, setTaskDone, updateTaskTitle, type Task } from './api'
+import { createTask, deleteCompletedTasks, deleteTask, listTasks, setTaskDone, updateTaskTitle, type Task } from './api'
 
 type TaskFilter = 'all' | 'open' | 'done'
 
@@ -117,6 +117,14 @@ export default function App() {
       await deleteTask(task.id)
       await load(filterRef.current)
     })
+
+  const clearCompleted = () => {
+    const errorsBefore = errorGen.current
+    return run(async () => {
+      await deleteCompletedTasks()
+      await load(filterRef.current, errorsBefore)
+    })
+  }
 
   function beginEdit(task: Task) {
     editSession.current += 1
@@ -262,6 +270,9 @@ export default function App() {
           </li>
         ))}
       </ul>
+      <button type="button" onClick={() => void clearCompleted()}>
+        Borrar completadas
+      </button>
     </main>
   )
 }

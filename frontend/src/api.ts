@@ -44,3 +44,6 @@ export const updateTaskTitle = (id: number, title: string) =>
 
 export const deleteTask = (id: number) =>
   request<void>(`/api/tasks/${id}`, { method: 'DELETE' })
+
+export const deleteCompletedTasks = () =>
+  request<void>('/api/tasks/completed', { method: 'DELETE' })
