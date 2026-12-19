@@ -22,7 +22,7 @@ public class TaskController {
 
     public record CreateTaskRequest(String title) {}
 
-    public record UpdateTaskRequest(boolean done) {}
+    public record UpdateTaskRequest(Boolean done) {}
 
     private final TaskService service;
 
@@ -78,6 +78,9 @@ public class TaskController {
 
     @PatchMapping("/{id}")
     public ResponseEntity<Task> update(@PathVariable long id, @RequestBody UpdateTaskRequest request) {
+        if (request.done() == null) {
+            throw new ResponseStatusException(HttpStatus.BAD_REQUEST, "done must not be null");
+        }
         return ResponseEntity.of(service.setDone(id, request.done()));
     }
 
