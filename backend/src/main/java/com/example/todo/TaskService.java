@@ -37,4 +37,8 @@ public class TaskService {
     public boolean delete(long id) {
         return tasks.remove(id) != null;
     }
+
+    public void deleteCompleted() {
+        tasks.entrySet().removeIf(entry -> entry.getValue().done());
+    }
 }

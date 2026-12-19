@@ -6,6 +6,7 @@ import static org.springframework.test.web.servlet.request.MockMvcRequestBuilder
 import static org.springframework.test.web.servlet.request.MockMvcRequestBuilders.patch;
 import static org.springframework.test.web.servlet.request.MockMvcRequestBuilders.post;
 import static org.springframework.test.web.servlet.request.MockMvcRequestBuilders.put;
+import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.content;
 import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.header;
 import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.jsonPath;
 import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.status;
@@ -193,6 +194,72 @@ class TaskControllerTest {
     @Test
     void deleteUnknownTaskIsNotFound() throws Exception {
         mvc.perform(delete("/api/tasks/99")).andExpect(status().isNotFound());
+    }
+
+    @Test
+    void deleteCompletedRemovesOnlyDoneTasks() throws Exception {
+        String openCreatedAt = createAndReadCreatedAt("abierta");
+        createTask("hecha");
+        String otherOpenCreatedAt = createAndReadCreatedAt("otra abierta");
+        markDone(2);
+
+        mvc.perform(delete("/api/tasks/completed"))
+            .andExpect(status().isNoContent())
+            .andExpect(content().string(""));
+
+        mvc.perform(get("/api/tasks"))
+            .andExpect(status().isOk())
+            .andExpect(jsonPath("$.length()").value(2))
+            .andExpect(jsonPath("$[0].id").value(1))
+            .andExpect(jsonPath("$[0].title").value("abierta"))
+            .andExpect(jsonPath("$[0].done").value(false))
+            .andExpect(jsonPath("$[0].createdAt").value(openCreatedAt))
+            .andExpect(jsonPath("$[1].id").value(3))
+            .andExpect(jsonPath("$[1].title").value("otra abierta"))
+            .andExpect(jsonPath("$[1].done").value(false))
+            .andExpect(jsonPath("$[1].createdAt").value(otherOpenCreatedAt));
+
+        mvc.perform(delete("/api/tasks/1")).andExpect(status().isNoContent());
+        mvc.perform(delete("/api/tasks/99")).andExpect(status().isNotFound());
+        mvc.perform(get("/api/tasks"))
+            .andExpect(status().isOk())
+            .andExpect(jsonPath("$.length()").value(1))
+            .andExpect(jsonPath("$[0].id").value(3))
+            .andExpect(jsonPath("$[0].title").value("otra abierta"))
+            .andExpect(jsonPath("$[0].done").value(false))
+            .andExpect(jsonPath("$[0].createdAt").value(otherOpenCreatedAt));
+    }
+
+    @Test
+    void deleteCompletedOnEmptyListReturnsNoContent() throws Exception {
+        mvc.perform(delete("/api/tasks/completed"))
+            .andExpect(status().isNoContent())
+            .andExpect(content().string(""));
+        mvc.perform(get("/api/tasks"))
+            .andExpect(status().isOk())
+            .andExpect(jsonPath("$.length()").value(0));
+    }
+
+    @Test
+    void deleteCompletedLeavesOpenTasksUnchanged() throws Exception {
+        String firstCreatedAt = createAndReadCreatedAt("primera");
+        String secondCreatedAt = createAndReadCreatedAt("segunda");
+
+        mvc.perform(delete("/api/tasks/completed"))
+            .andExpect(status().isNoContent())
+            .andExpect(content().string(""));
+
+        mvc.perform(get("/api/tasks"))
+            .andExpect(status().isOk())
+            .andExpect(jsonPath("$.length()").value(2))
+            .andExpect(jsonPath("$[0].id").value(1))
+            .andExpect(jsonPath("$[0].title").value("primera"))
+            .andExpect(jsonPath("$[0].done").value(false))
+            .andExpect(jsonPath("$[0].createdAt").value(firstCreatedAt))
+            .andExpect(jsonPath("$[1].id").value(2))
+            .andExpect(jsonPath("$[1].title").value("segunda"))
+            .andExpect(jsonPath("$[1].done").value(false))
+            .andExpect(jsonPath("$[1].createdAt").value(secondCreatedAt));
     }
 
     private void markDone(long id) throws Exception {
