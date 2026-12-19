@@ -120,11 +120,66 @@ class TaskControllerTest {
     }
 
     @Test
+    void patchMarksTaskAsNotDone() throws Exception {
+        createTask("hacer algo");
+        markDone(1);
+
+        mvc.perform(patch("/api/tasks/1")
+                .contentType(MediaType.APPLICATION_JSON)
+                .content("{\"done\":false}"))
+            .andExpect(status().isOk())
+            .andExpect(jsonPath("$.done").value(false));
+        mvc.perform(get("/api/tasks"))
+            .andExpect(status().isOk())
+            .andExpect(jsonPath("$[0].done").value(false));
+    }
+
+    @Test
     void patchUnknownTaskIsNotFound() throws Exception {
         mvc.perform(patch("/api/tasks/99")
                 .contentType(MediaType.APPLICATION_JSON)
                 .content("{\"done\":true}"))
             .andExpect(status().isNotFound());
+    }
+
+    @Test
+    void patchRejectsMissingDone() throws Exception {
+        assertPatchRejectsMissingDoneLikePost("{}");
+    }
+
+    @Test
+    void patchRejectsNullDone() throws Exception {
+        assertPatchRejectsMissingDoneLikePost("{\"done\":null}");
+    }
+
+    @Test
+    void patchRejectsTitleOnlyBody() throws Exception {
+        assertPatchRejectsMissingDoneLikePost("{\"title\":\"x\"}");
+    }
+
+    private void assertPatchRejectsMissingDoneLikePost(String body) throws Exception {
+        String createdAt = createAndReadCreatedAt("completada");
+        markDone(1);
+
+        MvcResult postError = mvc.perform(post("/api/tasks")
+                .contentType(MediaType.APPLICATION_JSON)
+                .content("{}"))
+            .andExpect(status().isBadRequest())
+            .andReturn();
+        MvcResult patchError = mvc.perform(patch("/api/tasks/1")
+                .contentType(MediaType.APPLICATION_JSON)
+                .content(body))
+            .andExpect(status().isBadRequest())
+            .andReturn();
+        assertSameErrorFormat(postError, patchError);
+
+        mvc.perform(get("/api/tasks"))
+            .andExpect(status().isOk())
+            .andExpect(jsonPath("$.length()").value(1))
+            .andExpect(jsonPath("$[0].id").value(1))
+            .andExpect(jsonPath("$[0].title").value("completada"))
+            .andExpect(jsonPath("$[0].done").value(true))
+            .andExpect(jsonPath("$[0].createdAt").value(createdAt));
     }
 
     @Test
@@ -380,7 +435,7 @@ class TaskControllerTest {
                 .content(body))
             .andExpect(status().isBadRequest())
             .andReturn();
-        assertSameTitleError(postError, putError);
+        assertSameErrorFormat(postError, putError);
 
         mvc.perform(get("/api/tasks"))
             .andExpect(status().isOk())
@@ -391,18 +446,18 @@ class TaskControllerTest {
             .andExpect(jsonPath("$[0].createdAt").value(createdAt));
     }
 
-    private static void assertSameTitleError(MvcResult postError, MvcResult putError) throws Exception {
-        assertEquals(postError.getResponse().getStatus(), putError.getResponse().getStatus());
-        assertEquals(mediaType(postError), mediaType(putError));
+    private static void assertSameErrorFormat(MvcResult expectedError, MvcResult actualError) throws Exception {
+        assertEquals(expectedError.getResponse().getStatus(), actualError.getResponse().getStatus());
+        assertEquals(mediaType(expectedError), mediaType(actualError));
 
-        String postBody = postError.getResponse().getContentAsString();
-        String putBody = putError.getResponse().getContentAsString();
-        JsonNode post = JSON.readTree(postBody);
-        JsonNode put = JSON.readTree(putBody);
-        assertEquals(fieldNames(post), fieldNames(put));
-        for (String name : fieldNames(post)) {
+        String expectedBody = expectedError.getResponse().getContentAsString();
+        String actualBody = actualError.getResponse().getContentAsString();
+        JsonNode expected = JSON.readTree(expectedBody);
+        JsonNode actual = JSON.readTree(actualBody);
+        assertEquals(fieldNames(expected), fieldNames(actual));
+        for (String name : fieldNames(expected)) {
             if (!name.equals("timestamp") && !name.equals("path") && !name.equals("instance")) {
-                assertEquals(post.get(name), put.get(name), name);
+                assertEquals(expected.get(name), actual.get(name), name);
             }
         }
     }
