@@ -1,5 +1,6 @@
 import { useEffect, useRef, useState, type FormEvent } from 'react'
 import {
+  completePendingTasks,
   countOpenTasks,
   createTask,
   deleteCompletedTasks,
@@ -160,6 +161,14 @@ export default function App() {
     })
   }
 
+  const completeAll = () => {
+    const errorsBefore = errorGen.current
+    return run(async () => {
+      await completePendingTasks()
+      await Promise.all([load(filterRef.current, errorsBefore), refreshCount()])
+    })
+  }
+
   function beginEdit(task: Task) {
     editSession.current += 1
     const next = { id: task.id, title: task.title }
@@ -311,9 +320,14 @@ export default function App() {
           </li>
         ))}
       </ul>
-      <button type="button" onClick={() => void clearCompleted()}>
-        Borrar completadas
-      </button>
+      <div className="bulk-actions">
+        <button type="button" onClick={() => void completeAll()}>
+          Completar todas
+        </button>
+        <button type="button" onClick={() => void clearCompleted()}>
+          Borrar completadas
+        </button>
+      </div>
     </main>
   )
 }

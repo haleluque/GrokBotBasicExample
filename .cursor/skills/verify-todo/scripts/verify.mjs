@@ -2,7 +2,7 @@
 // Verification harness for the todo app. Usage:
 //   node .cursor/skills/verify-todo/scripts/verify.mjs launch
 //   node .cursor/skills/verify-todo/scripts/verify.mjs doctor
-//   node .cursor/skills/verify-todo/scripts/verify.mjs drive <list|add|toggle|delete|filter|edit|count|clear>
+//   node .cursor/skills/verify-todo/scripts/verify.mjs drive <list|add|toggle|delete|filter|edit|count|clear|complete-all>
 //   node .cursor/skills/verify-todo/scripts/verify.mjs cleanup
 // Run it from the repository root. State lives in .verify/ (gitignored).
 
@@ -622,6 +622,89 @@ function createFeatures({ page, api, apiUrl, proof, consoleErrors }) {
       assert.equal(await page.getByRole('checkbox', { name: 'Keep open' }).isChecked(), false, 'clear-persist: open task stays open')
       await proof('clear-persist', 'clear-persist')
     },
+
+    async 'complete-all'() {
+      const pending = (n) => page.getByRole('status').filter({ hasText: new RegExp(`^${n} por hacer$`) })
+      await page.goto('/')
+      await page.getByRole('heading', { name: 'Tareas' }).waitFor()
+      const completeButton = () => page.getByRole('button', { name: 'Completar todas', exact: true })
+      await completeButton().waitFor()
+      await pending(0).waitFor()
+      assert.equal(await page.getByRole('listitem').count(), 0, 'complete-all-empty: expected no items')
+      assert.equal(await page.getByRole('alert').count(), 0, 'complete-all-empty: expected no error')
+      await proof('complete-all-empty', 'complete-all-empty')
+
+      const openTask = await seed('Still open')
+      const doneTask = await seed('Already done')
+      assert.equal(openTask.done, false, 'complete-all: the first fixture starts open')
+      const patched = await fetch(`${apiUrl}/${doneTask.id}`, {
+        method: 'PATCH',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ done: true }),
+      })
+      assert.equal(patched.status, 200, 'complete-all: marking the second fixture done failed')
+      const doneBefore = (await api()).find((task) => task.id === doneTask.id)
+      assert.ok(doneBefore, 'complete-all: the done fixture is stored')
+
+      await page.reload()
+      await item('Still open').waitFor()
+      await item('Already done').waitFor()
+      await completeButton().waitFor()
+      await pending(1).waitFor()
+      assert.equal(await page.getByRole('listitem').count(), 2, 'complete-all-before: expected both tasks')
+      assert.equal(await page.getByRole('checkbox', { name: 'Still open' }).isChecked(), false)
+      assert.equal(await page.getByRole('checkbox', { name: 'Already done' }).isChecked(), true)
+      await proof('complete-all-before', 'complete-all-before')
+
+      await page.getByRole('button', { name: 'Completadas', exact: true }).click()
+      await item('Still open').waitFor({ state: 'detached' })
+      await item('Already done').waitFor()
+      assert.equal(await page.getByRole('listitem').count(), 1, 'complete-all-filter: only the done task is listed')
+
+      await completeButton().click()
+      await pending(0).waitFor()
+      await item('Still open').waitFor()
+      await item('Already done').waitFor()
+      assert.equal(await page.getByRole('listitem').count(), 2, 'complete-all-after: both tasks are listed as done')
+      assert.equal(await page.getByRole('checkbox', { name: 'Still open' }).isChecked(), true)
+      assert.equal(await page.getByRole('checkbox', { name: 'Already done' }).isChecked(), true)
+      assert.equal(await page.getByRole('button', { name: 'Completadas', exact: true }).getAttribute('aria-pressed'), 'true')
+      assert.equal(await page.getByRole('alert').count(), 0, 'complete-all-after: expected no error')
+      await proof('complete-all-after', 'complete-all-after')
+
+      const stored = await api()
+      const completedOpen = stored.find((task) => task.id === openTask.id)
+      const unchangedDone = stored.find((task) => task.id === doneTask.id)
+      assert.ok(completedOpen, 'complete-all-after: the previously open task is still stored')
+      assert.equal(completedOpen.title, 'Still open', 'complete-all-after: the previously open title stays')
+      assert.equal(completedOpen.done, true, 'complete-all-after: the previously open task is done')
+      assert.equal(completedOpen.createdAt, openTask.createdAt, 'complete-all-after: the previously open createdAt stays')
+      assert.deepEqual(
+        unchangedDone,
+        doneBefore,
+        'complete-all-after: the already-done task keeps id, title, done, and createdAt',
+      )
+      assert.equal(stored.filter((task) => !task.done).length, 0, 'complete-all-after: API must store no open tasks')
+
+      await completeButton().waitFor()
+      await pending(0).waitFor()
+      await proof('complete-all-visible', 'complete-all-visible')
+
+      await completeButton().click()
+      await pending(0).waitFor()
+      assert.equal(await page.getByRole('alert').count(), 0, 'complete-all-noop: expected no error')
+      assert.deepEqual(await api(), stored, 'complete-all-noop: stored tasks stay unchanged')
+      await proof('complete-all-noop', 'complete-all-noop')
+
+      await page.reload()
+      await item('Still open').waitFor()
+      await item('Already done').waitFor()
+      await completeButton().waitFor()
+      await pending(0).waitFor()
+      assert.equal(await page.getByRole('checkbox', { name: 'Still open' }).isChecked(), true, 'complete-all-persist: previously open task stays done')
+      assert.equal(await page.getByRole('checkbox', { name: 'Already done' }).isChecked(), true, 'complete-all-persist: already-done task stays done')
+      await proof('complete-all-persist', 'complete-all-persist')
+    },
   }
 }
 
@@ -699,5 +782,5 @@ const [command, argument] = process.argv.slice(2)
 if (!existsSync(path.join(ROOT, 'backend', 'pom.xml'))) fail('Run this from the repository root.')
 
 const commands = { launch, doctor, drive: () => drive(argument), cleanup }
-if (!commands[command]) fail('Usage: verify.mjs <launch|doctor|drive <list|add|toggle|delete|filter|edit|count|clear>|cleanup>')
+if (!commands[command]) fail('Usage: verify.mjs <launch|doctor|drive <list|add|toggle|delete|filter|edit|count|clear|complete-all>|cleanup>')
 await commands[command]()

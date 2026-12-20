@@ -44,3 +44,4 @@ Each feature file starts with an H1 title and one paragraph describing the user-
 - [Edit a task title](./edit-task.md) covers saving a new title, rejecting a blank one, cancelling, and persistence. Feature ID `edit`.
 - [Count open tasks](./pending-count.md) covers the open-task counter on load, after add, toggle, and delete, and while the filter changes. Feature ID `count`.
 - [Clear completed tasks](./clear-completed.md) covers removing every done task, keeping open ones, the always-visible button, the open-task count, and persistence. Feature ID `clear`.
+- [Complete all pending tasks](./complete-all.md) covers marking every pending task done, including tasks hidden by a filter, leaving already-done tasks unchanged, the always-visible button, `0 por hacer`, and persistence. Feature ID `complete-all`.

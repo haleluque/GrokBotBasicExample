@@ -74,6 +74,12 @@ describe('App', () => {
           tasks.push(created)
           return jsonResponse(created, 201)
         }
+        if (method === 'PATCH' && url.pathname === '/api/tasks/pending') {
+          for (let index = 0; index < tasks.length; index += 1) {
+            if (!tasks[index].done) tasks[index] = { ...tasks[index], done: true }
+          }
+          return jsonResponse(null, 204)
+        }
         if (method === 'PATCH') {
           const id = Number(url.pathname.split('/').pop())
           const { done } = JSON.parse(init!.body as string)
@@ -2008,6 +2014,392 @@ describe('App', () => {
 
     await waitFor(() => expect(screen.queryByText('Hecho')).not.toBeInTheDocument())
     expect(screen.getByText('Escribir tests')).toBeInTheDocument()
+    expect(screen.getByRole('alert')).toHaveTextContent('POST /api/tasks failed: 500')
+  })
+
+  it('shows Completar todas with an empty list and does not ask for confirmation', async () => {
+    const user = userEvent.setup()
+    const confirm = vi.spyOn(window, 'confirm')
+    tasks = []
+    render(<App />)
+
+    expect(await screen.findByRole('button', { name: 'Completar todas' })).toBeInTheDocument()
+    expect(screen.getByRole('button', { name: 'Borrar completadas' })).toBeInTheDocument()
+    expect(screen.queryByRole('listitem')).not.toBeInTheDocument()
+    expect(await findPendingStatus(0)).toBeInTheDocument()
+
+    await user.click(screen.getByRole('button', { name: 'Completar todas' }))
+
+    await waitFor(() =>
+      expect(fetch).toHaveBeenCalledWith(
+        '/api/tasks/pending',
+        expect.objectContaining({ method: 'PATCH', body: JSON.stringify({ done: true }) }),
+      ),
+    )
+    expect(confirm).not.toHaveBeenCalled()
+    expect(screen.getByRole('button', { name: 'Completar todas' })).toBeInTheDocument()
+    expect(screen.queryByRole('alert')).not.toBeInTheDocument()
+    pendingStatus(0)
+    confirm.mockRestore()
+  })
+
+  it('keeps Completar todas visible when every task is already done', async () => {
+    tasks = [{ id: 1, title: 'Hecho', done: true, createdAt: '2026-12-17T00:00:00Z' }]
+    render(<App />)
+    await screen.findByText('Hecho')
+
+    expect(screen.getByRole('button', { name: 'Completar todas' })).toBeInTheDocument()
+    expect(screen.getByRole('checkbox', { name: 'Hecho' })).toBeChecked()
+    expect(await findPendingStatus(0)).toBeInTheDocument()
+  })
+
+  it('completes every pending task even with an active filter and leaves done tasks unchanged', async () => {
+    const user = userEvent.setup()
+    const confirm = vi.spyOn(window, 'confirm')
+    const alreadyDone = { id: 2, title: 'Hecho', done: true, createdAt: '2026-12-17T00:00:02Z' }
+    tasks.push(alreadyDone)
+    render(<App />)
+    await screen.findByText('Hecho')
+    expect(await findPendingStatus(1)).toBeInTheDocument()
+    await user.click(screen.getByRole('button', { name: 'Completadas' }))
+    await waitFor(() => expect(screen.queryByText('Escribir tests')).not.toBeInTheDocument())
+    expect(screen.getByText('Hecho')).toBeInTheDocument()
+
+    await user.click(screen.getByRole('button', { name: 'Completar todas' }))
+
+    expect(await screen.findByText('Escribir tests')).toBeInTheDocument()
+    expect(screen.getByText('Hecho')).toBeInTheDocument()
+    expect(screen.getByRole('checkbox', { name: 'Escribir tests' })).toBeChecked()
+    expect(screen.getByRole('checkbox', { name: 'Hecho' })).toBeChecked()
+    expect(screen.getByRole('button', { name: 'Completadas', pressed: true })).toBeInTheDocument()
+    expect(confirm).not.toHaveBeenCalled()
+    expect(fetch).toHaveBeenCalledWith(
+      '/api/tasks/pending',
+      expect.objectContaining({ method: 'PATCH', body: JSON.stringify({ done: true }) }),
+    )
+    expect(callsFor('PATCH')).toEqual([
+      ['/api/tasks/pending', expect.objectContaining({ method: 'PATCH', body: JSON.stringify({ done: true }) })],
+    ])
+    expect(fetch).toHaveBeenCalledWith('/api/tasks?status=done', expect.anything())
+    expect(await findPendingStatus(0)).toBeInTheDocument()
+    expect(tasks.find((task) => task.id === 2)).toEqual(alreadyDone)
+    confirm.mockRestore()
+  })
+
+  it('reloads Pendientes after completing every pending task', async () => {
+    const user = userEvent.setup()
+    tasks.push({ id: 2, title: 'Hecho', done: true, createdAt: '2026-12-17T00:00:02Z' })
+    render(<App />)
+    await screen.findByText('Hecho')
+    await user.click(screen.getByRole('button', { name: 'Pendientes' }))
+    await waitFor(() => expect(screen.queryByText('Hecho')).not.toBeInTheDocument())
+    expect(screen.getByText('Escribir tests')).toBeInTheDocument()
+
+    await user.click(screen.getByRole('button', { name: 'Completar todas' }))
+
+    await waitFor(() => expect(screen.queryByText('Escribir tests')).not.toBeInTheDocument())
+    expect(screen.queryByText('Hecho')).not.toBeInTheDocument()
+    expect(screen.getByRole('button', { name: 'Pendientes', pressed: true })).toBeInTheDocument()
+    expect(fetch).toHaveBeenCalledWith('/api/tasks?status=open', expect.anything())
+    expect(await findPendingStatus(0)).toBeInTheDocument()
+  })
+
+  it('reloads Completadas after completing every pending task', async () => {
+    const user = userEvent.setup()
+    tasks.push({ id: 2, title: 'Hecho', done: true, createdAt: '2026-12-17T00:00:02Z' })
+    render(<App />)
+    await screen.findByText('Hecho')
+    await user.click(screen.getByRole('button', { name: 'Completadas' }))
+    await waitFor(() => expect(screen.queryByText('Escribir tests')).not.toBeInTheDocument())
+    expect(screen.getByText('Hecho')).toBeInTheDocument()
+
+    await user.click(screen.getByRole('button', { name: 'Completar todas' }))
+
+    expect(await screen.findByText('Escribir tests')).toBeInTheDocument()
+    expect(screen.getByText('Hecho')).toBeInTheDocument()
+    expect(screen.getByRole('checkbox', { name: 'Escribir tests' })).toBeChecked()
+    expect(screen.getByRole('checkbox', { name: 'Hecho' })).toBeChecked()
+    expect(screen.getByRole('button', { name: 'Completadas', pressed: true })).toBeInTheDocument()
+    expect(fetch).toHaveBeenCalledWith('/api/tasks?status=done', expect.anything())
+    expect(await findPendingStatus(0)).toBeInTheDocument()
+  })
+
+  it('changes nothing and shows no error when Completar todas runs with no pending tasks', async () => {
+    const user = userEvent.setup()
+    const alreadyDone = { id: 1, title: 'Hecho', done: true, createdAt: '2026-12-17T00:00:00Z' }
+    tasks = [alreadyDone]
+    render(<App />)
+    await screen.findByText('Hecho')
+    expect(await findPendingStatus(0)).toBeInTheDocument()
+
+    await user.click(screen.getByRole('button', { name: 'Completar todas' }))
+
+    await waitFor(() =>
+      expect(fetch).toHaveBeenCalledWith(
+        '/api/tasks/pending',
+        expect.objectContaining({ method: 'PATCH', body: JSON.stringify({ done: true }) }),
+      ),
+    )
+    expect(screen.getByText('Hecho')).toBeInTheDocument()
+    expect(screen.getByRole('checkbox', { name: 'Hecho' })).toBeChecked()
+    expect(screen.getByRole('button', { name: 'Completar todas' })).toBeInTheDocument()
+    expect(screen.queryByRole('alert')).not.toBeInTheDocument()
+    pendingStatus(0)
+    expect(tasks[0]).toEqual(alreadyDone)
+  })
+
+  it('shows the exact alert when completing pending tasks fails', async () => {
+    const user = userEvent.setup()
+    vi.stubGlobal(
+      'fetch',
+      vi.fn((path: string, init?: RequestInit) => {
+        const method = init?.method ?? 'GET'
+        if (isOpenCountRequest(path, init)) return openCountResponse(tasks)
+        if (method === 'GET') return jsonResponse(tasks)
+        if (method === 'PATCH' && path === '/api/tasks/pending') return jsonResponse({}, 500)
+        throw new Error(`unexpected ${method} ${path}`)
+      }),
+    )
+    render(<App />)
+    await screen.findByText('Escribir tests')
+    expect(await findPendingStatus(1)).toBeInTheDocument()
+
+    await user.click(screen.getByRole('button', { name: 'Completar todas' }))
+
+    expect(await screen.findByRole('alert')).toHaveTextContent(/^PATCH \/api\/tasks\/pending failed: 500$/)
+    expect(screen.getByText('Escribir tests')).toBeInTheDocument()
+    expect(screen.getByRole('checkbox', { name: 'Escribir tests' })).not.toBeChecked()
+    expect(screen.getByRole('button', { name: 'Completar todas' })).toBeInTheDocument()
+    pendingStatus(1)
+  })
+
+  it('reloads the active filter when completing pending tasks finishes after the filter changed', async () => {
+    const user = userEvent.setup()
+    let releaseComplete: () => void = () => {}
+    const stored: Task[] = [
+      { id: 1, title: 'Escribir tests', done: false, createdAt: '2026-12-17T00:00:00Z' },
+      { id: 2, title: 'Hecho', done: true, createdAt: '2026-12-17T00:00:02Z' },
+    ]
+    vi.stubGlobal(
+      'fetch',
+      vi.fn((path: string, init?: RequestInit) => {
+        const method = init?.method ?? 'GET'
+        if (isOpenCountRequest(path, init)) return openCountResponse(stored)
+        if (method === 'GET' && path === '/api/tasks') return jsonResponse(stored.map((task) => ({ ...task })))
+        if (method === 'GET' && path === '/api/tasks?status=done') {
+          return jsonResponse(stored.filter((task) => task.done).map((task) => ({ ...task })))
+        }
+        if (method === 'GET' && path === '/api/tasks?status=open') {
+          return jsonResponse(stored.filter((task) => !task.done).map((task) => ({ ...task })))
+        }
+        if (method === 'PATCH' && path === '/api/tasks/pending') {
+          return new Promise<Response>((resolve) => {
+            releaseComplete = () => {
+              for (let index = 0; index < stored.length; index += 1) {
+                if (!stored[index].done) stored[index] = { ...stored[index], done: true }
+              }
+              resolve(new Response(null, { status: 204 }))
+            }
+          })
+        }
+        throw new Error(`${method} ${path}`)
+      }),
+    )
+
+    render(<App />)
+    await screen.findByText('Hecho')
+    await user.click(screen.getByRole('button', { name: 'Completar todas' }))
+    await user.click(screen.getByRole('button', { name: 'Completadas' }))
+
+    expect(await screen.findByText('Hecho')).toBeInTheDocument()
+    expect(screen.queryByText('Escribir tests')).not.toBeInTheDocument()
+
+    await act(async () => {
+      releaseComplete()
+    })
+
+    expect(await screen.findByText('Escribir tests')).toBeInTheDocument()
+    expect(screen.getByText('Hecho')).toBeInTheDocument()
+    expect(screen.getByRole('checkbox', { name: 'Escribir tests' })).toBeChecked()
+    expect(screen.getByRole('button', { name: 'Completadas', pressed: true })).toBeInTheDocument()
+    expect(fetch).toHaveBeenCalledWith('/api/tasks?status=done', expect.anything())
+    expect(await findPendingStatus(0)).toBeInTheDocument()
+  })
+
+  it('ignores a late complete-all reload after the user adds a task', async () => {
+    const user = userEvent.setup()
+    let releaseReload: (response: Response) => void = () => {}
+    let gets = 0
+    const stored: Task[] = [
+      { id: 1, title: 'Escribir tests', done: false, createdAt: '2026-12-17T00:00:00Z' },
+      { id: 2, title: 'Hecho', done: true, createdAt: '2026-12-17T00:00:02Z' },
+    ]
+    vi.stubGlobal(
+      'fetch',
+      vi.fn((path: string, init?: RequestInit) => {
+        const method = init?.method ?? 'GET'
+        if (isOpenCountRequest(path, init)) return openCountResponse(stored)
+        if (method === 'GET' && path === '/api/tasks') {
+          gets += 1
+          if (gets === 2) {
+            return new Promise<Response>((resolve) => {
+              releaseReload = resolve
+            })
+          }
+          return jsonResponse(stored.map((task) => ({ ...task })))
+        }
+        if (method === 'PATCH' && path === '/api/tasks/pending') {
+          for (let index = 0; index < stored.length; index += 1) {
+            if (!stored[index].done) stored[index] = { ...stored[index], done: true }
+          }
+          return jsonResponse(null, 204)
+        }
+        if (method === 'POST') {
+          const { title } = JSON.parse(init!.body as string)
+          const created = { id: 3, title, done: false, createdAt: '2026-12-17T00:00:03Z' }
+          stored.push(created)
+          return jsonResponse(created, 201)
+        }
+        throw new Error(`${method} ${path}`)
+      }),
+    )
+
+    render(<App />)
+    await screen.findByText('Hecho')
+    await user.click(screen.getByRole('button', { name: 'Completar todas' }))
+    await waitFor(() => expect(gets).toBe(2))
+
+    await user.type(screen.getByLabelText('Nueva tarea'), 'Revisar PR')
+    await user.click(screen.getByRole('button', { name: 'Añadir' }))
+
+    expect(await screen.findByText('Revisar PR')).toBeInTheDocument()
+    expect(screen.getByRole('checkbox', { name: 'Escribir tests' })).toBeChecked()
+    expect(screen.getByRole('checkbox', { name: 'Hecho' })).toBeChecked()
+
+    await act(async () => {
+      releaseReload(
+        new Response(
+          JSON.stringify([
+            { id: 1, title: 'Escribir tests', done: true, createdAt: '2026-12-17T00:00:00Z' },
+            { id: 2, title: 'Hecho', done: true, createdAt: '2026-12-17T00:00:02Z' },
+          ]),
+          { status: 200 },
+        ),
+      )
+    })
+
+    expect(screen.getByText('Revisar PR')).toBeInTheDocument()
+    expect(screen.getByText('Escribir tests')).toBeInTheDocument()
+    expect(screen.getByText('Hecho')).toBeInTheDocument()
+    expect(await findPendingStatus(1)).toBeInTheDocument()
+  })
+
+  it('ignores a late complete-all reload that still lists a pending task', async () => {
+    const user = userEvent.setup()
+    let releaseReload: (response: Response) => void = () => {}
+    let gets = 0
+    const stored: Task[] = [
+      { id: 1, title: 'Escribir tests', done: false, createdAt: '2026-12-17T00:00:00Z' },
+      { id: 2, title: 'Hecho', done: true, createdAt: '2026-12-17T00:00:02Z' },
+    ]
+    vi.stubGlobal(
+      'fetch',
+      vi.fn((path: string, init?: RequestInit) => {
+        const method = init?.method ?? 'GET'
+        if (isOpenCountRequest(path, init)) return openCountResponse(stored)
+        if (method === 'GET' && path === '/api/tasks') {
+          gets += 1
+          if (gets === 2) {
+            return new Promise<Response>((resolve) => {
+              releaseReload = resolve
+            })
+          }
+          return jsonResponse(stored.map((task) => ({ ...task })))
+        }
+        if (method === 'GET' && path === '/api/tasks?status=done') {
+          return jsonResponse(stored.filter((task) => task.done).map((task) => ({ ...task })))
+        }
+        if (method === 'PATCH' && path === '/api/tasks/pending') {
+          for (let index = 0; index < stored.length; index += 1) {
+            if (!stored[index].done) stored[index] = { ...stored[index], done: true }
+          }
+          return jsonResponse(null, 204)
+        }
+        throw new Error(`${method} ${path}`)
+      }),
+    )
+
+    render(<App />)
+    await screen.findByText('Hecho')
+    await user.click(screen.getByRole('button', { name: 'Completar todas' }))
+    await waitFor(() => expect(gets).toBe(2))
+    await user.click(screen.getByRole('button', { name: 'Completadas' }))
+
+    expect(await screen.findByText('Hecho')).toBeInTheDocument()
+    expect(await screen.findByText('Escribir tests')).toBeInTheDocument()
+    expect(screen.getByRole('checkbox', { name: 'Escribir tests' })).toBeChecked()
+
+    await act(async () => {
+      releaseReload(
+        new Response(
+          JSON.stringify([
+            { id: 1, title: 'Escribir tests', done: false, createdAt: '2026-12-17T00:00:00Z' },
+            { id: 2, title: 'Hecho', done: true, createdAt: '2026-12-17T00:00:02Z' },
+          ]),
+          { status: 200 },
+        ),
+      )
+    })
+
+    expect(screen.getByText('Escribir tests')).toBeInTheDocument()
+    expect(screen.getByText('Hecho')).toBeInTheDocument()
+    expect(screen.getByRole('checkbox', { name: 'Escribir tests' })).toBeChecked()
+    expect(screen.getByRole('button', { name: 'Completadas', pressed: true })).toBeInTheDocument()
+    expect(await findPendingStatus(0)).toBeInTheDocument()
+  })
+
+  it('keeps a later mutation error when a late complete-all finishes', async () => {
+    const user = userEvent.setup()
+    let releaseComplete: () => void = () => {}
+    const stored: Task[] = [
+      { id: 1, title: 'Escribir tests', done: false, createdAt: '2026-12-17T00:00:00Z' },
+      { id: 2, title: 'Hecho', done: true, createdAt: '2026-12-17T00:00:02Z' },
+    ]
+    vi.stubGlobal(
+      'fetch',
+      vi.fn((path: string, init?: RequestInit) => {
+        const method = init?.method ?? 'GET'
+        if (isOpenCountRequest(path, init)) return openCountResponse(stored)
+        if (method === 'GET') return jsonResponse(stored.map((task) => ({ ...task })))
+        if (method === 'PATCH' && path === '/api/tasks/pending') {
+          return new Promise<Response>((resolve) => {
+            releaseComplete = () => {
+              for (let index = 0; index < stored.length; index += 1) {
+                if (!stored[index].done) stored[index] = { ...stored[index], done: true }
+              }
+              resolve(new Response(null, { status: 204 }))
+            }
+          })
+        }
+        if (method === 'POST') return jsonResponse({}, 500)
+        throw new Error(`${method} ${path}`)
+      }),
+    )
+
+    render(<App />)
+    await screen.findByText('Hecho')
+    await user.click(screen.getByRole('button', { name: 'Completar todas' }))
+    await user.type(screen.getByLabelText('Nueva tarea'), 'Otra')
+    await user.click(screen.getByRole('button', { name: 'Añadir' }))
+
+    expect(await screen.findByRole('alert')).toHaveTextContent('POST /api/tasks failed: 500')
+
+    await act(async () => {
+      releaseComplete()
+    })
+
+    await waitFor(() => expect(screen.getByRole('checkbox', { name: 'Escribir tests' })).toBeChecked())
+    expect(screen.getByText('Hecho')).toBeInTheDocument()
     expect(screen.getByRole('alert')).toHaveTextContent('POST /api/tasks failed: 500')
   })
 })

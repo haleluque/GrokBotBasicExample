@@ -64,3 +64,6 @@ export const deleteTask = (id: number) =>
 
 export const deleteCompletedTasks = () =>
   request<void>('/api/tasks/completed', { method: 'DELETE' })
+
+export const completePendingTasks = () =>
+  request<void>('/api/tasks/pending', { method: 'PATCH', body: JSON.stringify({ done: true }) })
