@@ -1,5 +1,6 @@
 package com.example.todo;
 
+import com.fasterxml.jackson.databind.JsonNode;
 import java.util.List;
 import org.springframework.http.HttpStatus;
 import org.springframework.http.ResponseEntity;
@@ -74,6 +75,16 @@ public class TaskController {
     @PutMapping("/{id}")
     public ResponseEntity<Task> updateTitle(@PathVariable long id, @RequestBody CreateTaskRequest request) {
         return ResponseEntity.of(service.rename(id, requireTitle(request.title())));
+    }
+
+    @PatchMapping("/pending")
+    public ResponseEntity<Void> completePending(@RequestBody JsonNode body) {
+        JsonNode done = body.get("done");
+        if (done == null || !done.isBoolean() || !done.booleanValue()) {
+            throw new ResponseStatusException(HttpStatus.BAD_REQUEST, "done must be true");
+        }
+        service.completePending();
+        return ResponseEntity.noContent().build();
     }
 
     @PatchMapping("/{id}")

@@ -41,4 +41,8 @@ public class TaskService {
     public void deleteCompleted() {
         tasks.entrySet().removeIf(entry -> entry.getValue().done());
     }
+
+    public void completePending() {
+        tasks.replaceAll((id, task) -> task.done() ? task : task.withDone(true));
+    }
 }
