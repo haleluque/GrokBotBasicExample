@@ -76,6 +76,15 @@ public class TaskController {
         return ResponseEntity.of(service.rename(id, requireTitle(request.title())));
     }
 
+    @PatchMapping("/pending")
+    public ResponseEntity<Void> completePending(@RequestBody UpdateTaskRequest request) {
+        if (request.done() == null || !request.done()) {
+            throw new ResponseStatusException(HttpStatus.BAD_REQUEST, "done must be true");
+        }
+        service.completePending();
+        return ResponseEntity.noContent().build();
+    }
+
     @PatchMapping("/{id}")
     public ResponseEntity<Task> update(@PathVariable long id, @RequestBody UpdateTaskRequest request) {
         if (request.done() == null) {

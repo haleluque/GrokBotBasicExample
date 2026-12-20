@@ -24,6 +24,7 @@ import org.springframework.http.MediaType;
 import org.springframework.test.annotation.DirtiesContext;
 import org.springframework.test.web.servlet.MockMvc;
 import org.springframework.test.web.servlet.MvcResult;
+import org.springframework.test.web.servlet.request.MockHttpServletRequestBuilder;
 
 @SpringBootTest
 @AutoConfigureMockMvc
@@ -346,6 +347,159 @@ class TaskControllerTest {
             .andExpect(status().isOk())
             .andExpect(header().string("X-Total-Count", "3"))
             .andExpect(jsonPath("$.length()").value(1));
+    }
+
+    @Test
+    void patchPendingMarksAllPendingTasksDone() throws Exception {
+        String openCreatedAt = createAndReadCreatedAt("abierta");
+        String doneCreatedAt = createAndReadCreatedAt("hecha");
+        String otherOpenCreatedAt = createAndReadCreatedAt("otra abierta");
+        markDone(2);
+
+        mvc.perform(patch("/api/tasks/pending")
+                .contentType(MediaType.APPLICATION_JSON)
+                .content("{\"done\":true}"))
+            .andExpect(status().isNoContent())
+            .andExpect(content().string(""));
+
+        mvc.perform(get("/api/tasks"))
+            .andExpect(status().isOk())
+            .andExpect(jsonPath("$.length()").value(3))
+            .andExpect(jsonPath("$[0].id").value(1))
+            .andExpect(jsonPath("$[0].title").value("abierta"))
+            .andExpect(jsonPath("$[0].done").value(true))
+            .andExpect(jsonPath("$[0].createdAt").value(openCreatedAt))
+            .andExpect(jsonPath("$[1].id").value(2))
+            .andExpect(jsonPath("$[1].title").value("hecha"))
+            .andExpect(jsonPath("$[1].done").value(true))
+            .andExpect(jsonPath("$[1].createdAt").value(doneCreatedAt))
+            .andExpect(jsonPath("$[2].id").value(3))
+            .andExpect(jsonPath("$[2].title").value("otra abierta"))
+            .andExpect(jsonPath("$[2].done").value(true))
+            .andExpect(jsonPath("$[2].createdAt").value(otherOpenCreatedAt));
+    }
+
+    @Test
+    void patchPendingLeavesAlreadyDoneTasksUnchanged() throws Exception {
+        String doneCreatedAt = createAndReadCreatedAt("ya hecha");
+        markDone(1);
+        String openCreatedAt = createAndReadCreatedAt("sigue abierta");
+
+        mvc.perform(get("/api/tasks").param("status", "done"))
+            .andExpect(status().isOk())
+            .andExpect(jsonPath("$.length()").value(1))
+            .andExpect(jsonPath("$[0].id").value(1));
+
+        mvc.perform(patch("/api/tasks/pending")
+                .contentType(MediaType.APPLICATION_JSON)
+                .content("{\"done\":true}"))
+            .andExpect(status().isNoContent())
+            .andExpect(content().string(""));
+
+        mvc.perform(get("/api/tasks"))
+            .andExpect(status().isOk())
+            .andExpect(jsonPath("$.length()").value(2))
+            .andExpect(jsonPath("$[0].id").value(1))
+            .andExpect(jsonPath("$[0].title").value("ya hecha"))
+            .andExpect(jsonPath("$[0].done").value(true))
+            .andExpect(jsonPath("$[0].createdAt").value(doneCreatedAt))
+            .andExpect(jsonPath("$[1].id").value(2))
+            .andExpect(jsonPath("$[1].title").value("sigue abierta"))
+            .andExpect(jsonPath("$[1].done").value(true))
+            .andExpect(jsonPath("$[1].createdAt").value(openCreatedAt));
+    }
+
+    @Test
+    void patchPendingWithNoPendingTasksReturnsNoContent() throws Exception {
+        mvc.perform(patch("/api/tasks/pending")
+                .contentType(MediaType.APPLICATION_JSON)
+                .content("{\"done\":true}"))
+            .andExpect(status().isNoContent())
+            .andExpect(content().string(""));
+        mvc.perform(get("/api/tasks"))
+            .andExpect(status().isOk())
+            .andExpect(jsonPath("$.length()").value(0));
+
+        String createdAt = createAndReadCreatedAt("ya hecha");
+        markDone(1);
+
+        mvc.perform(patch("/api/tasks/pending")
+                .contentType(MediaType.APPLICATION_JSON)
+                .content("{\"done\":true}"))
+            .andExpect(status().isNoContent())
+            .andExpect(content().string(""));
+        mvc.perform(get("/api/tasks"))
+            .andExpect(status().isOk())
+            .andExpect(jsonPath("$.length()").value(1))
+            .andExpect(jsonPath("$[0].id").value(1))
+            .andExpect(jsonPath("$[0].title").value("ya hecha"))
+            .andExpect(jsonPath("$[0].done").value(true))
+            .andExpect(jsonPath("$[0].createdAt").value(createdAt));
+    }
+
+    @Test
+    void patchPendingRejectsMissingBody() throws Exception {
+        assertPatchPendingRejectedLikePatchById(null, null);
+    }
+
+    @Test
+    void patchPendingRejectsMissingDone() throws Exception {
+        assertPatchPendingRejectedLikePatchById("{}", "{}");
+    }
+
+    @Test
+    void patchPendingRejectsDoneFalse() throws Exception {
+        assertPatchPendingRejectedLikePatchById("{\"done\":false}", "{}");
+    }
+
+    @Test
+    void patchByIdStillWorksWhenPendingRouteExists() throws Exception {
+        createTask("hacer algo");
+
+        mvc.perform(patch("/api/tasks/1")
+                .contentType(MediaType.APPLICATION_JSON)
+                .content("{\"done\":true}"))
+            .andExpect(status().isOk())
+            .andExpect(jsonPath("$.id").value(1))
+            .andExpect(jsonPath("$.title").value("hacer algo"))
+            .andExpect(jsonPath("$.done").value(true));
+
+        mvc.perform(patch("/api/tasks/1")
+                .contentType(MediaType.APPLICATION_JSON)
+                .content("{\"done\":false}"))
+            .andExpect(status().isOk())
+            .andExpect(jsonPath("$.done").value(false));
+        mvc.perform(get("/api/tasks"))
+            .andExpect(status().isOk())
+            .andExpect(jsonPath("$[0].done").value(false));
+    }
+
+    private static MockHttpServletRequestBuilder patchRequest(String path, String body) {
+        MockHttpServletRequestBuilder request = patch(path).contentType(MediaType.APPLICATION_JSON);
+        if (body != null) {
+            request = request.content(body);
+        }
+        return request;
+    }
+
+    private void assertPatchPendingRejectedLikePatchById(String pendingBody, String patchByIdBody) throws Exception {
+        String createdAt = createAndReadCreatedAt("pendiente");
+
+        MvcResult patchError = mvc.perform(patchRequest("/api/tasks/1", patchByIdBody))
+            .andExpect(status().isBadRequest())
+            .andReturn();
+        MvcResult pendingError = mvc.perform(patchRequest("/api/tasks/pending", pendingBody))
+            .andExpect(status().isBadRequest())
+            .andReturn();
+        assertSameErrorFormat(patchError, pendingError);
+
+        mvc.perform(get("/api/tasks"))
+            .andExpect(status().isOk())
+            .andExpect(jsonPath("$.length()").value(1))
+            .andExpect(jsonPath("$[0].id").value(1))
+            .andExpect(jsonPath("$[0].title").value("pendiente"))
+            .andExpect(jsonPath("$[0].done").value(false))
+            .andExpect(jsonPath("$[0].createdAt").value(createdAt));
     }
 
     @Test
