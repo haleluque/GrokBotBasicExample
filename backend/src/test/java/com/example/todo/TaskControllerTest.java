@@ -453,6 +453,16 @@ class TaskControllerTest {
     }
 
     @Test
+    void patchPendingRejectsDoneStringTrue() throws Exception {
+        assertPatchPendingRejectedLikePatchById("{\"done\":\"true\"}", "{}");
+    }
+
+    @Test
+    void patchPendingRejectsDoneNumberOne() throws Exception {
+        assertPatchPendingRejectedLikePatchById("{\"done\":1}", "{}");
+    }
+
+    @Test
     void patchByIdStillWorksWhenPendingRouteExists() throws Exception {
         createTask("hacer algo");
 
